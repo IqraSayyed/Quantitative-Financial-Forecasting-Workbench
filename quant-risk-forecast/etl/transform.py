@@ -20,12 +20,9 @@ import pandas as pd
 logger = logging.getLogger("quant_risk.transform")
 
 
-# Columns expected by each table type
-_COLUMNS_OHLCV = [
+# Columns expected by all table types (unified OHLCV schema)
+_COLUMNS_OHLCV: List[str] = [
     "ticker", "date", "open", "high", "low", "close", "adj_close", "volume",
-]
-_COLUMNS_VIX = [
-    "ticker", "date", "open", "high", "low", "close",
 ]
 
 
@@ -36,10 +33,11 @@ def transform_dataframe(
     """
     Transform a validated DataFrame for database loading.
 
+    All data categories now share a unified OHLCV schema.
+
     Args:
         df: Validated DataFrame from ``validate_dataframe()``.
-        data_type: Human-readable label (``"stocks"``, ``"vix"``, etc.)
-                   — also used to decide which columns to keep.
+        data_type: Human-readable label (``"stocks"``, ``"volatility"``, etc.)
 
     Returns:
         Transformed DataFrame ready for insertion.
@@ -72,13 +70,8 @@ def transform_dataframe(
     # --- Ticker cleanup ----------------------------------------------------
     df["ticker"] = df["ticker"].astype(str).str.strip()
 
-    # --- Column selection --------------------------------------------------
-    if data_type == "vix":
-        target_cols = _COLUMNS_VIX
-    else:
-        target_cols = _COLUMNS_OHLCV
-
-    available_cols = [c for c in target_cols if c in df.columns]
+    # --- Column selection (unified OHLCV for all types) --------------------
+    available_cols = [c for c in _COLUMNS_OHLCV if c in df.columns]
     df = df[available_cols]
 
     logger.info(f"[{data_type}] Transform complete: {len(df)} rows")

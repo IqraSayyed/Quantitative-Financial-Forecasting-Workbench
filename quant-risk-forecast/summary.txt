@@ -1,0 +1,102 @@
+========================================================================
+QUANT RISK FORECAST: SUMMARY OF COMPLETED WORK
+========================================================================
+
+This summary documents the refactoring of Module 1 (ETL) and the 
+implementation of Module 2 (Feature Engineering & Dataset Preparation) 
+for the regime-aware financial forecasting system.
+
+------------------------------------------------------------------------
+PART 1: ETL PIPELINE REFACTORING (US MARKET TRANSITION)
+------------------------------------------------------------------------
+Transitioned the data collection from Indian equities/indices to a
+US-market focus covering the period from 1995-01-01 to Present.
+
+1. Config & Settings Updates:
+   - Updated `config/settings.py` to specify 15 US equities (AAPL, MSFT, 
+     NVDA, GOOGL, META, AMZN, WMT, JPM, BAC, JNJ, UNH, XOM, CVX, CAT, AMD).
+   - Set up context assets (S&P 500, Nasdaq-100, VIX, VXN, Gold, Silver, 
+     WTI Crude, Natural Gas, EUR/USD, USD/JPY, GBP/USD).
+   - Added `WINDOW_LENGTH` (120 days) and `LABEL_HORIZON` (20 days).
+   - Changed `START_DATE` default from 2010-01-01 to 1995-01-01.
+   - Updated `.env.example` to match these settings.
+
+2. Database Schema Refactoring:
+   - Modified `database/schema.sql` to define 5 tables: `stock_prices`, 
+     `index_prices`, `volatility_data` (renamed from `vix_data`), 
+     `commodity_prices`, and `forex_prices`.
+   - Removed the `macro_data` table.
+   - Standardized all tables on a unified OHLCV layout with UNIQUE 
+     (ticker, date) constraints to allow idempotent UPSERTs.
+
+3. Fetchers & Transform Logic:
+   - Refactored `etl/fetch_prices.py` to load US equities.
+   - Refactored `etl/fetch_indices.py` for S&P 500 and Nasdaq-100.
+   - Refactored `etl/fetch_vix.py` to collect VIX and VXN indices.
+   - Deleted `etl/fetch_macro.py`.
+   - Created `etl/fetch_commodities.py` for Gold, Silver, Crude, and Gas.
+   - Created `etl/fetch_forex.py` for major exchange rate pairs.
+   - Updated `etl/transform.py` to support the unified OHLCV format.
+   - Updated `etl/pipeline.py` to coordinate loading the 5 categories.
+
+------------------------------------------------------------------------
+PART 2: FEATURE ENGINEERING & DATASET PREPARATION
+------------------------------------------------------------------------
+Built a fully modular, production-ready feature engineering pipeline 
+in the new `feature_engineering/` directory to generate high-quality 
+datasets for downstream TimesFM LoRA expert training.
+
+1. Data Loader & Merger (`load_data.py`, `merge_assets.py`):
+   - Reads the 5 database tables using SQLAlchemy.
+   - Pivots long-form ticker data into a wide-form DataFrame aligned on date.
+
+2. Data Cleaning (`clean_data.py`):
+   - Removes duplicate rows and future/invalid timestamps.
+   - Applies conservative outlier clipping (5x IQR) to protect real 
+     market crash data (e.g. 1997, 2008, 2020).
+   - Fills small gaps (up to 5 days) and drops columns with >30% missing data.
+
+3. Hierarchical Feature Engineering:
+   - Level 1 (`price_features.py`): Generates daily return, log return, 
+     20-day rolling volatility, and rolling drawdown ONLY for the 15 equities.
+   - Level 2 (`technical_indicators.py`): Computes SMA, EMA, RSI, MACD, 
+     ATR, historical volatility, and rolling stats (mean, std, variance, 
+     skewness, kurtosis) ONLY for the 11 market-context assets.
+   - Volatility Features (`volatility_features.py`): Standalone helper 
+     functions for volatility calculations.
+   - Market Context (`market_features.py`): Aggregates context asset returns 
+     and identifies context column groupings.
+
+4. Label Generation (`label_generator.py`):
+   - Generates forward-looking target labels: Future Return and Future 
+     Realised Volatility based on the configured horizon (20 days).
+   - Intentionally excludes VaR and Expected Shortfall labels (delegated 
+     to downstream training/validation modules).
+
+5. Feature Selection & Scaling (`feature_selection.py`, `scaling.py`):
+   - Filters out constant columns, high-NaN columns, and highly 
+     correlated features (|r| > 0.95) to prevent redundancy.
+   - Saves final list to `feature_list.json`.
+   - Selective scaling: Applies `StandardScaler` only to technical 
+     indicators. Returns, log returns, and drawdown columns are unscaled.
+   - Fits the scaler on training data only (<= 2020-12-31) and saves to `scaler.joblib`.
+
+6. Sliding Window Generator (`window_generator.py`):
+   - Extracts sliding windows (default 120 days) for model input.
+   - Computes window metadata (average return, rolling vol, maximum drawdown) 
+     for downstream regime routing.
+
+7. Splits, Saving & Metadata (`dataset_splitter.py`, `save_dataset.py`):
+   - Chronologically splits data (Train: 1995-01-01 to 2020-12-31; 
+     Validation: 2021-01-01 to 2023-12-31; Test: 2024-01-01 to Present).
+   - Saves splits to `processed_data/` as PyArrow Parquet files (`train.parquet`, 
+     `validation.parquet`, `test.parquet`).
+   - Outputs a `metadata.json` describing the pipeline execution and date ranges.
+
+8. Market Events (`market_events.py`):
+   - Exports a `market_events.csv` metadata file with 11 major historical 
+     crises and market phases for downstream evaluation and regime validation.
+
+9. Master Pipeline Orchestrator (`pipeline.py`):
+   - Executes all 12 stages in sequence. Runnable via:
+     `python feature_engineering/pipeline.py`

@@ -1,7 +1,7 @@
 """
 Fetch daily OHLCV data for market indices.
 
-Downloads historical data for NIFTY50, BANKNIFTY, and SENSEX indices.
+Downloads historical data for S&P 500 and Nasdaq-100 indices.
 """
 
 import logging
@@ -21,7 +21,7 @@ def fetch_index_prices(
     end: Optional[str] = None,
 ) -> pd.DataFrame:
     """
-    Fetch daily OHLCV data for market indices.
+    Fetch daily OHLCV data for market indices (S&P 500, Nasdaq-100).
 
     Args:
         tickers: Override the default index list.

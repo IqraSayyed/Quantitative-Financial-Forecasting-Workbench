@@ -1,8 +1,7 @@
 """
-Fetch daily macro-economic indicator data.
+Fetch daily OHLCV data for commodity futures.
 
-Downloads USDINR exchange rate, US 10-Year Treasury Yield, Gold Futures,
-and Crude Oil Futures from yfinance.
+Downloads Gold, Silver, WTI Crude Oil, and Natural Gas futures from yfinance.
 """
 
 import logging
@@ -10,22 +9,22 @@ from typing import List, Optional
 
 import pandas as pd
 
-from config.settings import MACRO_TICKERS, settings
+from config.settings import COMMODITY_TICKERS, settings
 from etl._fetcher import fetch_tickers
 
-logger = logging.getLogger("quant_risk.fetch_macro")
+logger = logging.getLogger("quant_risk.fetch_commodities")
 
 
-def fetch_macro_data(
+def fetch_commodity_data(
     tickers: Optional[List[str]] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
 ) -> pd.DataFrame:
     """
-    Fetch daily macro-economic data.
+    Fetch daily OHLCV data for commodity futures.
 
     Args:
-        tickers: Override the default macro ticker list.
+        tickers: Override the default commodity ticker list.
         start: Start date (YYYY-MM-DD).
         end: End date (YYYY-MM-DD).
 
@@ -34,8 +33,8 @@ def fetch_macro_data(
         ``date, open, high, low, close, adj_close, volume, ticker``.
     """
     return fetch_tickers(
-        tickers=tickers or MACRO_TICKERS,
+        tickers=tickers or COMMODITY_TICKERS,
         start=start or settings.START_DATE,
         end=end or settings.END_DATE,
-        category="macro data",
+        category="commodity prices",
     )

@@ -2,7 +2,8 @@
 Master ETL pipeline orchestrator.
 
 Runs the full Extract → Validate → Transform → Load cycle for every data
-category (stocks, indices, VIX, macro) and produces a summary report.
+category (US equities, indices, volatility, commodities, forex) and
+produces a summary report.
 
 Usage::
 
@@ -17,10 +18,11 @@ from typing import Any, Callable, Dict, List, Tuple
 from config.database import get_session
 from config.logging_config import setup_logging
 from database.init_db import initialize_database
+from etl.fetch_commodities import fetch_commodity_data
+from etl.fetch_forex import fetch_forex_data
 from etl.fetch_indices import fetch_index_prices
-from etl.fetch_macro import fetch_macro_data
 from etl.fetch_prices import fetch_stock_prices
-from etl.fetch_vix import fetch_vix_data
+from etl.fetch_vix import fetch_volatility_data
 from etl.load_database import load_to_database
 from etl.transform import transform_dataframe
 from etl.validate import validate_dataframe
@@ -110,28 +112,34 @@ def _process_category(
 # Category definitions:  (display name, fetch function, table, data_type)
 _CATEGORIES: List[Tuple[str, Callable, str, str]] = [
     (
-        "Stock Prices (NIFTY50 + BANKNIFTY)",
+        "US Equities (15 large-cap stocks)",
         fetch_stock_prices,
         "stock_prices",
         "stocks",
     ),
     (
-        "Index Prices (NIFTY50, BANKNIFTY, SENSEX)",
+        "Market Indices (S&P 500, Nasdaq-100)",
         fetch_index_prices,
         "index_prices",
         "indices",
     ),
     (
-        "India VIX",
-        fetch_vix_data,
-        "vix_data",
-        "vix",
+        "Volatility Indices (VIX, VXN)",
+        fetch_volatility_data,
+        "volatility_data",
+        "volatility",
     ),
     (
-        "Macro Data (USDINR, US10Y, Gold, Crude)",
-        fetch_macro_data,
-        "macro_data",
-        "macro",
+        "Commodities (Gold, Silver, Oil, Gas)",
+        fetch_commodity_data,
+        "commodity_prices",
+        "commodities",
+    ),
+    (
+        "Forex (EUR/USD, USD/JPY, GBP/USD)",
+        fetch_forex_data,
+        "forex_prices",
+        "forex",
     ),
 ]
 
