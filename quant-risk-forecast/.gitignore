@@ -19,3 +19,6 @@ logs/
 
 # Project specific data outputs (large files)
 processed_data/
+datasets/
+models/
+evaluation/

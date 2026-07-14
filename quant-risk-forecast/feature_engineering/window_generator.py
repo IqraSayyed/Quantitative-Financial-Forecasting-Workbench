@@ -81,6 +81,7 @@ def _compute_window_metadata(
 def generate_windows(
     df: pd.DataFrame,
     window_length: int = None,
+    stride: int = 1,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Generate sliding windows for all equities.
@@ -92,6 +93,7 @@ def generate_windows(
         df: Feature-engineered DataFrame with DatetimeIndex.
         window_length: Number of trading days per window. Defaults to
                        ``settings.WINDOW_LENGTH``.
+        stride: The step size between windows. Defaults to 1.
 
     Returns:
         Tuple of:
@@ -109,7 +111,7 @@ def generate_windows(
     )
 
     available_tickers = [
-        t for t in US_EQUITY_TICKERS if f"{t}_close" in df.columns
+        t for t in US_EQUITY_TICKERS if any(c.startswith(f"{t}_") for c in df.columns)
     ]
 
     all_windows: List[Dict] = []
@@ -132,7 +134,7 @@ def generate_windows(
         # (they don't start with any equity ticker prefix)
         feature_cols = sorted(set(relevant_cols) & set(df.columns))
 
-        for i in range(window_length, len(df)):
+        for i in range(window_length, len(df), stride):
             window_slice = df.iloc[i - window_length: i]
             target_date = df.index[i]
 
@@ -169,6 +171,9 @@ def generate_windows(
             window_id += 1
 
     if not all_windows:
+        logger.error(f"df shape: {df.shape}")
+        logger.error(f"available_tickers: {available_tickers}")
+        logger.error(f"window_length: {window_length}, stride: {stride}")
         raise ValueError("No valid windows could be generated")
 
     windows_df = pd.DataFrame(all_windows)

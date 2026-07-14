@@ -98,6 +98,14 @@ class Settings(BaseSettings):
         default=20,
         description="Forward-looking horizon in trading days for label generation",
     )
+    DAILY_STRIDE: int = Field(
+        default=1,
+        description="Stride for daily windows (TimesFM PEFT training)",
+    )
+    MONTHLY_STRIDE: int = Field(
+        default=21,
+        description="Stride for monthly windows (Market Regime Detection)",
+    )
 
     model_config = {
         "env_file": os.path.join(PROJECT_ROOT, ".env"),

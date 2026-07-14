@@ -159,39 +159,35 @@ def run_feature_pipeline() -> None:
     scaler_path = save_scaler(scaler, OUTPUT_DIR)
 
     # ------------------------------------------------------------------
-    # Step 10: Generate sliding windows + metadata
+    # Step 10-12: Generate windows, split, and save for Daily and Monthly
     # ------------------------------------------------------------------
-    logger.info("Step 10/12: Generating sliding windows …")
-    windows_df, dates_df = generate_windows(features_df)
+    for window_type, stride in [
+        ("daily", settings.DAILY_STRIDE),
+        ("monthly", settings.MONTHLY_STRIDE)
+    ]:
+        logger.info("-" * 50)
+        logger.info(f"Processing {window_type.upper()} windows (stride={stride}) …")
+        logger.info("-" * 50)
 
-    # ------------------------------------------------------------------
-    # Step 11: Chronological split
-    # ------------------------------------------------------------------
-    logger.info("Step 11/12: Splitting dataset chronologically …")
-    splits = split_by_date(windows_df, date_column="target_date")
+        out_dir = os.path.join(OUTPUT_DIR, window_type)
+        
+        logger.info("Step 10/12: Generating sliding windows …")
+        windows_df, dates_df = generate_windows(features_df, stride=stride)
 
-    # ------------------------------------------------------------------
-    # Step 12: Save everything
-    # ------------------------------------------------------------------
-    logger.info("Step 12/12: Saving datasets …")
+        logger.info("Step 11/12: Splitting dataset chronologically …")
+        splits = split_by_date(windows_df, date_column="target_date")
 
-    # Save Parquet files
-    save_splits(splits, OUTPUT_DIR)
-
-    # Save feature list
-    save_feature_list(feature_names, OUTPUT_DIR)
-
-    # Save metadata
-    save_metadata(
-        feature_names=feature_names,
-        label_columns=label_cols,
-        splits=splits,
-        output_dir=OUTPUT_DIR,
-        scaler_path=scaler_path,
-    )
-
-    # Save market events
-    generate_market_events_csv(OUTPUT_DIR)
+        logger.info("Step 12/12: Saving datasets …")
+        save_splits(splits, out_dir)
+        save_feature_list(feature_names, out_dir)
+        save_metadata(
+            feature_names=feature_names,
+            label_columns=label_cols,
+            splits=splits,
+            output_dir=out_dir,
+            scaler_path=scaler_path,
+        )
+        generate_market_events_csv(out_dir)
 
     # ------------------------------------------------------------------
     # Summary
