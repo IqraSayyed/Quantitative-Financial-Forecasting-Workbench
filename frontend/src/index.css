@@ -1,0 +1,248 @@
+/* ==========================================================================
+   QUANTITATIVE FINANCIAL FORECASTING WORKBENCH
+   Design System & Editorial Art Direction Tokens
+   Palette: Forest Green (#06110C), Charcoal Black (#171717), Crimson Red (#A31C1B)
+   Supporting: Warm Ivory (#F1EAE1), Muted Sage (#A9BDB1), Muted Border (#26362E)
+   ========================================================================== */
+
+:root {
+  /* Primary Brand Canvas & Panels */
+  --bg-primary: #06110c;         /* Forest Green - primary canvas & major surfaces */
+  --bg-surface: #0a1711;         /* Elevated Forest Green surface */
+  --bg-surface-elevated: #0f2119;/* High surface container */
+  --bg-panel: #171717;           /* Charcoal Black - navigation, structural panels */
+  --bg-panel-subtle: #121212;    /* Deep Charcoal for recessed components */
+  --bg-card: #0c1813;            /* Primary dark research card */
+  --bg-card-hover: #10211a;      /* Hover state for cards */
+
+  /* Signature Crimson Accent */
+  --accent-crimson: #a31c1b;     /* Active indicators, negative movements, risk alerts */
+  --accent-crimson-hover: #be2322;
+  --accent-crimson-dim: rgba(163, 28, 27, 0.18);
+  --accent-crimson-border: rgba(163, 28, 27, 0.45);
+  --accent-crimson-glow: rgba(163, 28, 27, 0.25);
+
+  /* Supporting Palette */
+  --text-primary: #f1eae1;       /* Warm Ivory - headings, values, key typography */
+  --text-secondary: #a9bdb1;     /* Muted Sage - secondary text, positive accents */
+  --text-muted: #8f9a92;         /* Muted Text - labels, timestamps, metadata */
+  --text-disabled: #4a5750;
+
+  --border-dim: #26362e;         /* Muted Border - panel borders, separators, grids */
+  --border-subtle: #1b2822;      /* Hairline dividers */
+  --border-active: #4a6356;      /* Active selection border */
+
+  --positive-green: #66b895;     /* Positive financial movements */
+  --positive-dim: rgba(102, 184, 149, 0.15);
+  --positive-border: rgba(102, 184, 149, 0.35);
+
+  --warning-amber: #c9a15a;      /* Warnings and unverified states */
+  --warning-dim: rgba(201, 161, 90, 0.15);
+  --warning-border: rgba(201, 161, 90, 0.35);
+
+  /* Typography System */
+  --font-display: 'Cormorant Garamond', 'Playfair Display', Garamond, 'Times New Roman', serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', Consolas, Menlo, Monaco, monospace;
+
+  /* Elevation & Border Radius (Crisp, Architectural, Minimal) */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Shadows (Restrained, Editorial) */
+  --shadow-subtle: 0 4px 20px rgba(0, 0, 0, 0.4);
+  --shadow-panel: 0 10px 30px rgba(0, 0, 0, 0.55);
+  --shadow-crimson: 0 0 15px rgba(163, 28, 27, 0.25);
+
+  /* Layout dimensions */
+  --nav-height: 56px;
+  --sidebar-width: 250px;
+}
+
+/* ==========================================================================
+   Base Styles & Reset
+   ========================================================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+
+#root {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-primary);
+}
+
+/* Custom Editorial Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-dim);
+  border-radius: var(--radius-xs);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Tabular Figures for Financial Numbers */
+.tabular-nums, .mono, [data-num] {
+  font-family: var(--font-mono);
+  font-feature-settings: 'tnum' 1, 'zero' 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Typography Hierarchy */
+h1, h2, h3, .serif-heading {
+  font-family: var(--font-display);
+  font-weight: 500;
+  color: var(--text-primary);
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.overline {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem; /* 11px */
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.label-compact {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Buttons and Interactive Elements */
+button {
+  font-family: var(--font-sans);
+  cursor: pointer;
+  border: none;
+  background: none;
+  outline: none;
+  transition: all 0.15s ease-in-out;
+}
+
+button:focus-visible {
+  outline: 1px solid var(--accent-crimson);
+  outline-offset: 2px;
+}
+
+input, select, textarea {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--radius-sm);
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--text-secondary);
+}
+
+select option {
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+}
+
+/* Utility Badges & Chips */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  font-size: 0.6875rem;
+  font-family: var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-radius: var(--radius-xs);
+  line-height: 1;
+}
+
+.badge-simulated {
+  background-color: rgba(201, 161, 90, 0.12);
+  color: var(--warning-amber);
+  border: 1px solid var(--warning-border);
+}
+
+.badge-live {
+  background-color: var(--positive-dim);
+  color: var(--positive-green);
+  border: 1px solid var(--positive-border);
+}
+
+.badge-crimson {
+  background-color: var(--accent-crimson-dim);
+  color: #ff8e8d;
+  border: 1px solid var(--accent-crimson-border);
+}
+
+.badge-neutral {
+  background-color: rgba(143, 154, 146, 0.1);
+  color: var(--text-muted);
+  border: 1px solid var(--border-dim);
+}
+
+/* Hairline Grid & Panel Dividers */
+.hairline-border {
+  border: 1px solid var(--border-dim);
+}
+
+.hairline-b {
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.hairline-t {
+  border-top: 1px solid var(--border-dim);
+}
+
+.hairline-r {
+  border-right: 1px solid var(--border-dim);
+}
+
+.hairline-l {
+  border-left: 1px solid var(--border-dim);
+}
+
+/* Subtle Film Grain / Grid Background pattern for art direction */
+.research-grid-bg {
+  background-image: 
+    linear-gradient(to right, rgba(38, 54, 46, 0.25) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(38, 54, 46, 0.25) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
