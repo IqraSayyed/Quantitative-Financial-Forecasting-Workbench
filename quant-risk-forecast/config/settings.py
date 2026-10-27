@@ -72,7 +72,8 @@ class Settings(BaseSettings):
     """Application settings validated and loaded from ``.env``."""
 
     DATABASE_URL: str = Field(
-        ..., description="Neon PostgreSQL connection string"
+        default=os.environ.get("DATABASE_URL", ""),
+        description="Neon PostgreSQL connection string",
     )
     START_DATE: str = Field(
         default="1995-01-01",
