@@ -1,0 +1,23 @@
+{
+  "regime_to_expert": {
+    "2": "crisis",
+    "0": "bear",
+    "5": "bull",
+    "3": "bull",
+    "1": "bull",
+    "4": "bull"
+  },
+  "expert_names": [
+    "bull",
+    "bear",
+    "crisis"
+  ],
+  "regime_names": {
+    "2": "crisis",
+    "0": "bear",
+    "5": "recovery",
+    "3": "weak_bull",
+    "1": "regime_5",
+    "4": "strong_bull"
+  }
+}

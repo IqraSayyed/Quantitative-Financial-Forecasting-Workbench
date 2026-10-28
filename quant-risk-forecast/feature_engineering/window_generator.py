@@ -66,8 +66,17 @@ def _compute_window_metadata(
     else:
         metadata["rolling_volatility"] = 0.0
 
-    # Maximum drawdown within the window
-    if close_col in window_df.columns:
+    # Maximum drawdown within the window.
+    # Raw close prices are not kept in the windowed feature set, so we
+    # reconstruct a synthetic cumulative price from daily returns instead.
+    if ret_col in window_df.columns:
+        returns = window_df[ret_col].fillna(0.0).values
+        cum_price = np.cumprod(1.0 + returns)
+        cummax = np.maximum.accumulate(cum_price)
+        drawdowns = cum_price / cummax - 1.0
+        metadata["max_drawdown"] = float(np.min(drawdowns))
+    elif close_col in window_df.columns:
+        # Fallback: use raw close prices if somehow available
         prices = window_df[close_col].values
         cummax = np.maximum.accumulate(prices)
         drawdowns = prices / cummax - 1.0

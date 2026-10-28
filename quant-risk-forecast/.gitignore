@@ -13,6 +13,9 @@ pip-delete-this-directory.txt
 # Environment variables
 .env
 
+# Tools and internal caches
+.freebuff/
+
 # Logs
 logs/
 *.log
@@ -20,5 +23,11 @@ logs/
 # Project specific data outputs (large files)
 processed_data/
 datasets/
-models/
-evaluation/
+dataset_package.zip
+*.zip
+
+# Model weights
+*.safetensors
+*.pt
+*.bin
+adapters/

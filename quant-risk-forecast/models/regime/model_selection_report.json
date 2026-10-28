@@ -1,0 +1,36 @@
+{
+  "algorithm": "hmm",
+  "n_samples": 3575,
+  "n_features": 7,
+  "metrics": [
+    {
+      "n_regimes": 3,
+      "log_likelihood": 9057.35646898082,
+      "aic": -17888.71293796164,
+      "bic": -17190.178526532167,
+      "n_params": 113
+    },
+    {
+      "n_regimes": 4,
+      "log_likelihood": 11923.989288552366,
+      "aic": -23537.97857710473,
+      "bic": -22579.811906559877,
+      "n_params": 155
+    },
+    {
+      "n_regimes": 5,
+      "log_likelihood": 11486.207701785906,
+      "aic": -22574.415403571813,
+      "bic": -21344.253033001318,
+      "n_params": 199
+    },
+    {
+      "n_regimes": 6,
+      "log_likelihood": 15040.805202936528,
+      "aic": -29591.610405873056,
+      "bic": -28077.08889436667,
+      "n_params": 245
+    }
+  ],
+  "best_n_regimes": 6
+}

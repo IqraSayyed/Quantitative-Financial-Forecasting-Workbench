@@ -75,7 +75,13 @@ def generate_peft_datasets(
         }
 
         for split_name, split_df in splits.items():
-            filepath = os.path.join(ds_dir, f"{split_name}.parquet")
+            # general → train.parquet  (unprefixed, matches dataloader.py)
+            # bear/bull/crisis → bear_train.parquet  (prefixed, matches disk layout)
+            if dataset_name == "general":
+                filename = f"{split_name}.parquet"
+            else:
+                filename = f"{dataset_name}_{split_name}.parquet"
+            filepath = os.path.join(ds_dir, filename)
             split_df.to_parquet(filepath, index=False, engine="pyarrow")
             result[dataset_name][split_name] = filepath
 

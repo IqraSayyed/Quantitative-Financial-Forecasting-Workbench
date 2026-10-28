@@ -1,0 +1,43 @@
+{
+  "method": "integrated_risk_pipeline",
+  "confidence_levels": [
+    0.95,
+    0.99
+  ],
+  "metrics": {
+    "historical_var_95": 0.026698815186174236,
+    "historical_es_95": 0.03333538312367444,
+    "historical_var_99": 0.03589396940037587,
+    "historical_es_99": 0.03974060184772396,
+    "garch_unconditional_vol": 0.24129430793974432,
+    "fhs_20d_var_95": 0.12215895423458031,
+    "fhs_20d_es_95": 0.15547676898489227,
+    "backtest_observed_rate": 0.056,
+    "backtest_kupiec_pvalue": 0.6690657551458572,
+    "backtest_basel_zone": "GREEN"
+  },
+  "provenance": {
+    "assets": [
+      "SYNTH_AAPL",
+      "SYNTH_MSFT",
+      "SYNTH_GOOG"
+    ],
+    "weights": {
+      "SYNTH_AAPL": 0.4,
+      "SYNTH_MSFT": 0.35,
+      "SYNTH_GOOG": 0.25
+    },
+    "sample_size": 500,
+    "horizon": 20,
+    "model_interface": "TimesFM-Decoupled"
+  },
+  "data_type": "synthetic",
+  "engine_version": "1.0.0",
+  "calculation_timestamp": "2026-10-28T15:07:24.745716+00:00",
+  "disclaimers": [
+    "SYNTHETIC DATA DISCLAIMER: Results were produced using synthetic or simulated data. These metrics do NOT represent real-market performance or realized portfolio risk."
+  ],
+  "warnings": [
+    "Zero consecutive exceptions observed (T11=0). Independence test power is constrained."
+  ]
+}

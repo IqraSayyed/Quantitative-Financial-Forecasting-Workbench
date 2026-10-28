@@ -1,0 +1,171 @@
+{
+  "n_samples": 260,
+  "date_range": [
+    "2024-01-02",
+    "2026-03-02"
+  ],
+  "tickers": [
+    "AAPL",
+    "MSFT",
+    "AMZN",
+    "JPM",
+    "XOM"
+  ],
+  "models": {
+    "General": {
+      "daily_mae": 0.011505188182211266,
+      "daily_rmse": 0.015417963633528696,
+      "cum_mae": 0.0633977424639922,
+      "cum_rmse": 0.08147959575366791,
+      "cum_directional_accuracy": 0.5615384615384615,
+      "daily_directional_accuracy": 0.5,
+      "mean_bias": 0.004862305521965027
+    },
+    "Bull_Expert": {
+      "daily_mae": 0.011536674950128565,
+      "daily_rmse": 0.01544307460112927,
+      "cum_mae": 0.06461699054791377,
+      "cum_rmse": 0.08292660524464769,
+      "cum_directional_accuracy": 0.5576923076923077,
+      "daily_directional_accuracy": 0.49673076923076925,
+      "mean_bias": 0.004677003622055054
+    },
+    "Bear_Expert": {
+      "daily_mae": 0.011539354497710099,
+      "daily_rmse": 0.015445680941383426,
+      "cum_mae": 0.0647188269175016,
+      "cum_rmse": 0.08310086283827359,
+      "cum_directional_accuracy": 0.5538461538461539,
+      "daily_directional_accuracy": 0.4959615384615384,
+      "mean_bias": 0.004623573559981126
+    },
+    "Crisis_Expert": {
+      "daily_mae": 0.01153770054403979,
+      "daily_rmse": 0.015444294060580432,
+      "cum_mae": 0.06465260088443756,
+      "cum_rmse": 0.08307164515717838,
+      "cum_directional_accuracy": 0.55,
+      "daily_directional_accuracy": 0.49730769230769234,
+      "mean_bias": 0.004601081747275132
+    },
+    "Hard_MoE": {
+      "daily_mae": 0.011530073972132343,
+      "daily_rmse": 0.015435208321119158,
+      "cum_mae": 0.06419025567861704,
+      "cum_rmse": 0.08252399943768168,
+      "cum_directional_accuracy": 0.5576923076923077,
+      "daily_directional_accuracy": 0.4957692307692308,
+      "mean_bias": 0.0045525532502394455
+    },
+    "Soft_MoE": {
+      "daily_mae": 0.011529859606749737,
+      "daily_rmse": 0.015435155962880415,
+      "cum_mae": 0.06418690108335935,
+      "cum_rmse": 0.08251648431005133,
+      "cum_directional_accuracy": 0.5576923076923077,
+      "daily_directional_accuracy": 0.4957692307692308,
+      "mean_bias": 0.004552227029433617
+    },
+    "Zero_Baseline": {
+      "daily_mae": 0.011313032113517134,
+      "daily_rmse": 0.015281144303914446,
+      "cum_mae": 0.054859126989658065,
+      "cum_rmse": 0.06941321594427827,
+      "cum_directional_accuracy": 0.0,
+      "daily_directional_accuracy": 0.035576923076923075,
+      "mean_bias": -0.015399785683705257
+    },
+    "Hist_Mean_Baseline": {
+      "daily_mae": 0.01135440779885707,
+      "daily_rmse": 0.015303451172076165,
+      "cum_mae": 0.056648404323137724,
+      "cum_rmse": 0.0727570499394721,
+      "cum_directional_accuracy": 0.5307692307692308,
+      "daily_directional_accuracy": 0.504423076923077,
+      "mean_bias": 0.0006482408596919133
+    }
+  },
+  "regime_breakdown": {
+    "0": {
+      "description": "Volatile Correction / Bear Transition (Vol ~28%, DD ~ -17.5%)",
+      "assigned_adapter": "bear",
+      "count": 200,
+      "percentage": 0.7692307692307693,
+      "models": {
+        "Hard_MoE": {
+          "cum_mae": 0.062217623591423035,
+          "cum_rmse": 0.08128210107449617,
+          "cum_directional_accuracy": 0.555,
+          "mean_bias": 0.01132230281829834
+        },
+        "General": {
+          "cum_mae": 0.061187356412410736,
+          "cum_rmse": 0.07990061456817749,
+          "cum_directional_accuracy": 0.56,
+          "mean_bias": 0.011724980771541596
+        },
+        "Bear_Expert": {
+          "cum_mae": 0.062217623591423035,
+          "cum_rmse": 0.08128210107449617,
+          "cum_directional_accuracy": 0.555,
+          "mean_bias": 0.01132230281829834
+        },
+        "Zero_Baseline": {
+          "cum_mae": 0.05302316755056381,
+          "cum_rmse": 0.06808724180833892,
+          "cum_directional_accuracy": 0.0,
+          "mean_bias": -0.010132714807987213
+        }
+      }
+    },
+    "4": {
+      "description": "High-Beta Volatile Expansion (Vol ~40.5%, DD ~ -24.2%)",
+      "assigned_adapter": "general",
+      "count": 60,
+      "percentage": 0.23076923076923078,
+      "models": {
+        "Hard_MoE": {
+          "cum_mae": 0.07076569596926371,
+          "cum_rmse": 0.08653503477519035,
+          "cum_directional_accuracy": 0.5666666666666667,
+          "mean_bias": -0.018013278643290203
+        },
+        "General": {
+          "cum_mae": 0.07076569596926371,
+          "cum_rmse": 0.08653503477519035,
+          "cum_directional_accuracy": 0.5666666666666667,
+          "mean_bias": -0.018013278643290203
+        },
+        "Zero_Baseline": {
+          "cum_mae": 0.060978991786638896,
+          "cum_rmse": 0.07366094430967461,
+          "cum_directional_accuracy": 0.0,
+          "mean_bias": -0.0329566886027654
+        }
+      }
+    }
+  },
+  "statistical_tests": {
+    "Hard_MoE_vs_General": {
+      "t_statistic": 3.3322874488744265,
+      "p_value_parametric": 0.0009869971697095729,
+      "wilcoxon_stat": 6860.0,
+      "p_value_nonparametric": 9.928079446826721e-05,
+      "significant_at_05": true
+    },
+    "Hard_MoE_vs_Zero_Baseline": {
+      "t_statistic": 3.7762453169183723,
+      "p_value_parametric": 0.00019750727788039987,
+      "wilcoxon_stat": 13114.0,
+      "p_value_nonparametric": 0.0015093602316886795,
+      "significant_at_05": true
+    },
+    "Hard_MoE_vs_Hist_Mean_Baseline": {
+      "t_statistic": 3.990569292750711,
+      "p_value_parametric": 8.586291603697757e-05,
+      "wilcoxon_stat": 12798.0,
+      "p_value_nonparametric": 0.0005964283779385268,
+      "significant_at_05": true
+    }
+  }
+}
