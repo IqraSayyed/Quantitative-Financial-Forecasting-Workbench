@@ -59,6 +59,10 @@ from risk_engine.forecast_interface import (
 from risk_engine.backtest import (
     VaRBacktestResult,
     VaRBacktester,
+    TrafficLightZone,
+    BaselTrafficLightResult,
+    evaluate_basel_traffic_light,
+    run_kupiec_pof_test,
 )
 
 from risk_engine.result import (
@@ -102,6 +106,10 @@ __all__ = [
     # Module 5
     "VaRBacktestResult",
     "VaRBacktester",
+    "TrafficLightZone",
+    "BaselTrafficLightResult",
+    "evaluate_basel_traffic_light",
+    "run_kupiec_pof_test",
     # Module 6
     "RiskEngineResult",
     "ENGINE_VERSION",

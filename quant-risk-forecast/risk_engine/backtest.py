@@ -51,6 +51,7 @@ Architectural Principles & Econometric Rigor:
 """
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Union, Sequence, Optional, Dict, Any, List, Tuple
 import numpy as np
 import pandas as pd
@@ -90,6 +91,24 @@ class VaRBacktestResult:
     # Qualitative Diagnostics & Warnings
     warnings: List[str] = field(default_factory=list)
     exception_indices: List[Any] = field(default_factory=list)
+
+
+class TrafficLightZone(str, Enum):
+    """Basel regulatory zone assigned to a VaR model by exception count."""
+    GREEN = "Green"
+    YELLOW = "Yellow"
+    RED = "Red"
+
+
+@dataclass
+class BaselTrafficLightResult:
+    """Standalone Basel traffic light classification for an exception count."""
+    zone: TrafficLightZone
+    exceptions: int
+    total_observations: int
+    expected_rate: float
+    observed_rate: float
+    cumulative_probability: float
 
 
 class VaRBacktester:
@@ -357,3 +376,90 @@ class VaRBacktester:
             "portfolio": port_res,
             "assets": asset_results,
         }
+
+
+def _validate_exception_inputs(
+    exceptions: int,
+    total_observations: int,
+    confidence_level: float,
+) -> Tuple[int, int, float]:
+    """Validate exception counts and return the expected exception rate."""
+    exceptions = int(exceptions)
+    total_observations = int(total_observations)
+
+    if total_observations <= 0:
+        raise ValueError(f"total_observations must be positive, got {total_observations}.")
+    if not (0 <= exceptions <= total_observations):
+        raise ValueError(
+            f"exceptions must lie in [0, {total_observations}], got {exceptions}."
+        )
+    if not (0.0 < confidence_level < 1.0):
+        raise ValueError(f"Confidence level must be in (0, 1), got {confidence_level}.")
+
+    return exceptions, total_observations, round(1.0 - confidence_level, 10)
+
+
+def evaluate_basel_traffic_light(
+    exceptions: int,
+    total_observations: int,
+    confidence_level: float = 0.99,
+) -> BaselTrafficLightResult:
+    """
+    Classify an exception count into the Basel Green / Yellow / Red zone.
+
+    Uses the classic 250-day boundary at 99% VaR (0-4 Green, 5-9 Yellow, 10+ Red)
+    and the generalized binomial cumulative-probability rule otherwise.
+
+    Args:
+        exceptions: Number of realized VaR exceptions.
+        total_observations: Number of evaluated observations.
+        confidence_level: VaR confidence level (default 0.99).
+
+    Returns:
+        BaselTrafficLightResult carrying the zone and the underlying statistics.
+    """
+    exceptions, total_observations, p = _validate_exception_inputs(
+        exceptions, total_observations, confidence_level
+    )
+
+    zone_label = VaRBacktester()._compute_basel_zone(total_observations, exceptions, p)
+    zone = TrafficLightZone(zone_label.capitalize())
+
+    cumulative_prob = (
+        float(stats.binom.cdf(exceptions - 1, total_observations, p))
+        if exceptions > 0
+        else 0.0
+    )
+
+    return BaselTrafficLightResult(
+        zone=zone,
+        exceptions=exceptions,
+        total_observations=total_observations,
+        expected_rate=p,
+        observed_rate=exceptions / total_observations,
+        cumulative_probability=cumulative_prob,
+    )
+
+
+def run_kupiec_pof_test(
+    exceptions: int,
+    total_observations: int,
+    confidence_level: float = 0.99,
+) -> Tuple[float, float]:
+    """
+    Run the Kupiec (1995) Proportion of Failures unconditional coverage test.
+
+    Args:
+        exceptions: Number of realized VaR exceptions.
+        total_observations: Number of evaluated observations.
+        confidence_level: VaR confidence level (default 0.99).
+
+    Returns:
+        Tuple of (likelihood ratio statistic, p-value).
+    """
+    exceptions, total_observations, p = _validate_exception_inputs(
+        exceptions, total_observations, confidence_level
+    )
+
+    p_hat = exceptions / total_observations
+    return VaRBacktester()._compute_kupiec_pof(total_observations, exceptions, p, p_hat)
