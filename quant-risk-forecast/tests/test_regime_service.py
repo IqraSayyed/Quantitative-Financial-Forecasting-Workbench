@@ -5,6 +5,10 @@ Unit tests for independent RegimeService.
 import numpy as np
 import pandas as pd
 import pytest
+
+pytest.importorskip("torch", reason="requires PyTorch and the production TimesFM stack")
+pytestmark = pytest.mark.live_model
+
 from models.regime_service import RegimeService, RegimeAnalysisResult
 
 

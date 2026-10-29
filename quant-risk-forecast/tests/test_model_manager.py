@@ -4,6 +4,10 @@ Unit tests for ModelManager and base TimesFM inference.
 
 import numpy as np
 import pytest
+
+pytest.importorskip("torch", reason="requires PyTorch and the production TimesFM stack")
+pytestmark = pytest.mark.live_model
+
 import torch
 from models.model_manager import ModelManager
 from models import config

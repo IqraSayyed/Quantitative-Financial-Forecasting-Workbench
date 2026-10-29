@@ -276,3 +276,63 @@ This database is designed to support downstream modules:
 ## License
 
 This project is part of an industry project. See the repository root for license details.
+
+---
+
+## Backend API, Data, and Tests
+
+The FastAPI backend serves validated historical analytics. It never downloads
+market data per request: observations come from the local Parquet store
+(`data/market_data.parquet`) or a configured PostgreSQL database.
+
+### Run the API
+
+```bash
+# from quant-risk-forecast/
+uvicorn api_server:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Endpoints: `/api/health`, `/api/forecast/capabilities`, `/api/forecast`,
+`/api/forecast/compare`, `/api/analysis/regimes`, `/api/analysis/risk`,
+`/api/assistant/chat`.
+
+### Run the tests
+
+Both invocations are supported and equivalent:
+
+```bash
+# from quant-risk-forecast/
+python -m pytest            # collects tests/ only (see pytest.ini)
+python -m pytest -m unit    # isolated math/service unit tests
+python -m pytest -m integration
+python -m pytest -m live_model   # requires the production TimesFM checkpoint
+
+# from the repository root
+python -m pytest quant-risk-forecast/tests
+```
+
+Tests do not require PostgreSQL, network access, or production model weights.
+`tests/__init__.py` is required so `tests/api` cannot shadow the backend `api`
+package. `models/test_loader.py` and `training/test_dataset.py` are manual
+scripts, not pytest modules, and are excluded by `testpaths`.
+
+### Data lineage
+
+- `python scripts/seed_market_data.py --validate-only` validates the shipped
+  dataset and prints per-asset coverage.
+- `python scripts/seed_market_data.py --dry-run` performs a controlled refresh
+  without writing; omit `--dry-run` to replace `data/market_data.parquet`.
+- `GET /api/forecast/capabilities` exposes `dataCoverage` (source, as-of date,
+  staleness, dropped-row warnings). The dataset is a historical snapshot, not
+  live prices.
+- If `DATABASE_URL` is unset or unreachable, `/api/health` reports
+  `databaseMode: "in_memory_fallback"` and `databaseConnected: false`.
+
+### Model availability
+
+`timesfm-base` and the LoRA expert adapters are registered only when the
+Module 5 `ModelManager` loads successfully. Otherwise `/api/health` and
+`/api/forecast/capabilities` report them as unavailable, and forecast requests
+fall back to baselines (`zero-baseline`, `hist-mean-baseline`,
+`timesfm-shrunk-0.2`) or an explicitly labelled test double with
+`isSimulated: true`.

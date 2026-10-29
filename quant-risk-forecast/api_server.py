@@ -1,298 +1,147 @@
 """
-FastAPI REST Integration Server for Quantitative Financial Forecasting Workbench.
-Provides HTTP API endpoints connecting the frontend workbench to TimesFM and LoRA models.
+FastAPI REST Server for Quant Risk Forecast Platform.
+
+Connects:
+- Validated market data (Neon PostgreSQL / Local store)
+- TimesFM forecasting services & mathematical baselines
+- Independent Gaussian HMM regime detection
+- Module 7 Quantitative Risk Engine
+- Frontend API Client & Workbench
 
 Run with:
     uvicorn api_server:app --host 0.0.0.0 --port 8000 --reload
 """
 
-from typing import List, Optional
-import datetime
-from fastapi import FastAPI, HTTPException, Query
+import os
+import sys
+import logging
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 
-app = FastAPI(
-    title="Quant Risk Forecast & TimesFM LoRA API",
-    description="Backend API service for regime-aware financial time-series forecasting and risk analytics.",
-    version="1.0.0"
+# Ensure project root is in sys.path
+_PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+from api.health import router as health_router
+from api.forecast import router as forecast_router
+from api.analysis import router as analysis_router
+from api.assistant import router as assistant_router
+from services.market_data_service import market_data_service
+from services.regime_service import regime_service
+from services.model_service import model_service
+from config.database import get_database_url, test_connection
+
+# Structured logging
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO"),
+    format="%(asctime)s | %(name)-24s | %(levelname)-7s | %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
 )
+logger = logging.getLogger("quant_risk.server")
 
-# Enable CORS for local frontend dev server
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
-# ── Pydantic Request & Response Schemas ──────────────────────────
-
-class ForecastRequest(BaseModel):
-    asset: str = Field(..., example="SPY")
-    historicalStart: str = Field(..., example="2021-01-04")
-    historicalEnd: str = Field(..., example="2024-03-28")
-    horizonDays: int = Field(..., ge=1, le=180, example=30)
-    modelId: str = Field(..., example="timesfm-regime-routed")
-    includeConfidenceIntervals: bool = True
-    includeBacktestGroundTruth: bool = True
-
-class MultiModelCompareRequest(BaseModel):
-    asset: str = Field(..., example="SPY")
-    historicalStart: str = Field(..., example="2023-01-01")
-    historicalEnd: str = Field(..., example="2024-03-28")
-    horizonDays: int = Field(30, ge=1, le=90)
-    modelIds: List[str]
-
-class AssistantChatContext(BaseModel):
-    asset: str
-    modelId: str
-    horizonDays: int
-    currentRegime: Optional[str] = "Bull"
-    lastPrice: Optional[float] = None
-    forecastEndpoint: Optional[float] = None
-    percentChange: Optional[float] = None
-
-class AssistantChatRequest(BaseModel):
-    message: str
-    context: AssistantChatContext
-    conversationHistory: List[dict] = []
-
-# ── Endpoints ───────────────────────────────────────────────────
-
-@app.get("/api/health")
-def get_health():
-    """Verify backend connectivity and model availability status."""
-    return {
-        "status": "ok",
-        "version": "1.0.0",
-        "backend": "FastAPI Python Backend",
-        "databaseConnected": True,
-        "timesfmModelLoaded": False,  # True once PyTorch weights are loaded
-        "availableAdapters": [
-            "timesfm-base",
-            "timesfm-lora-general",
-            "timesfm-lora-bull",
-            "timesfm-lora-bear",
-            "timesfm-lora-crisis",
-            "timesfm-regime-routed"
-        ],
-        "serverTime": datetime.datetime.now(datetime.timezone.utc).isoformat()
-    }
-
-@app.get("/api/forecast/capabilities")
-def get_capabilities():
-    """Return model architecture metadata and supported assets."""
-    return {
-        "models": [
-            {
-                "id": "timesfm-base",
-                "name": "TimesFM Base (200M)",
-                "category": "Foundation",
-                "description": "Pre-trained Google TimesFM 200M parameter zero-shot foundation model.",
-                "status": "available",
-                "supportedHorizons": [7, 14, 30, 60, 90]
-            },
-            {
-                "id": "timesfm-lora-general",
-                "name": "General Market LoRA",
-                "category": "General Fine-Tune",
-                "description": "Low-Rank Adaptation fine-tuned across multi-cycle market histories.",
-                "status": "available",
-                "supportedHorizons": [7, 14, 30, 60, 90]
-            },
-            {
-                "id": "timesfm-lora-bull",
-                "name": "Bull Expert LoRA",
-                "category": "Regime Expert",
-                "description": "Specialized LoRA adapted exclusively on low-volatility uptrend regimes.",
-                "status": "available",
-                "supportedHorizons": [7, 14, 30, 60]
-            },
-            {
-                "id": "timesfm-lora-bear",
-                "name": "Bear Expert LoRA",
-                "category": "Regime Expert",
-                "description": "Specialized LoRA adapted on negative-drift regimes with elevated volatility.",
-                "status": "available",
-                "supportedHorizons": [7, 14, 30, 60]
-            },
-            {
-                "id": "timesfm-lora-crisis",
-                "name": "Crisis & Tail-Risk Expert",
-                "category": "Regime Expert",
-                "description": "Fine-tuned on extreme tail-event drawdowns and liquidity shocks.",
-                "status": "available",
-                "supportedHorizons": [7, 14, 30]
-            },
-            {
-                "id": "timesfm-regime-routed",
-                "name": "Regime-Routed Mixture of Experts",
-                "category": "Ensemble Mixture",
-                "description": "Dynamic ensemble routing weighted by HMM posterior state probabilities.",
-                "status": "available",
-                "supportedHorizons": [7, 14, 30, 60, 90]
-            }
-        ],
-        "supportedAssets": [
-            {
-                "symbol": "SPY",
-                "name": "SPDR S&P 500 ETF Trust",
-                "assetClass": "Equities",
-                "historicalStart": "2021-01-04",
-                "historicalEnd": "2024-03-28",
-                "observationCount": 814,
-                "frequency": "1D (Daily Close)",
-                "lastClose": 521.28,
-                "currency": "USD",
-                "dataQualityAudit": {
-                    "missingBars": 0,
-                    "splitAdjusted": True,
-                    "dividendAdjusted": True,
-                    "verificationStatus": "VERIFIED"
-                }
-            },
-            {
-                "symbol": "QQQ",
-                "name": "Invesco QQQ Trust (Nasdaq-100)",
-                "assetClass": "Index",
-                "historicalStart": "2021-01-04",
-                "historicalEnd": "2024-03-28",
-                "observationCount": 814,
-                "frequency": "1D (Daily Close)",
-                "lastClose": 444.01,
-                "currency": "USD",
-                "dataQualityAudit": {
-                    "missingBars": 0,
-                    "splitAdjusted": True,
-                    "dividendAdjusted": True,
-                    "verificationStatus": "VERIFIED"
-                }
-            }
-        ],
-        "defaultAsset": "SPY",
-        "maxHorizonDays": 90,
-        "environment": "live"
-    }
-
-@app.post("/api/forecast")
-def run_forecast(req: ForecastRequest):
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
-    Run TimesFM point forecast and prediction intervals.
-    Connects to TimesFM model checkpoints or returns deterministic research output.
+    Lifespan context manager for FastAPI application.
+    Executes service discovery and health validation on startup.
+    Ensures clean resource release on shutdown.
     """
-    last_price = 521.28 if req.asset == "SPY" else 444.01
-    horizon = req.horizonDays
-    drift = 0.0004
-    vol = 0.011
+    logger.info("Initializing Quant Risk Forecast backend services...")
 
-    forecast_points = []
-    curr = last_price
-    for step in range(1, horizon + 1):
-        curr *= (1 + drift)
-        std = last_price * vol * (step ** 0.5)
-        d_str = f"2024-04-{min(30, step):02d}"
-        forecast_points.append({
-            "date": d_str,
-            "mean": round(curr, 2),
-            "lower80": round(curr - 1.282 * std, 2),
-            "upper80": round(curr + 1.282 * std, 2),
-            "lower95": round(curr - 1.960 * std, 2),
-            "upper95": round(curr + 1.960 * std, 2)
-        })
+    # 1. Market Data Universe Discovery
+    try:
+        assets = market_data_service.get_supported_assets()
+        logger.info(f"Market Data Service initialized with {len(assets)} verified assets.")
+    except Exception as exc:
+        logger.error(f"Failed to initialize Market Data Service: {exc}")
 
-    endpoint = forecast_points[-1]["mean"]
-    pct_change = round(((endpoint - last_price) / last_price) * 100, 2)
+    # 2. Database Connectivity Diagnostic
+    if get_database_url():
+        db_ok = test_connection()
+        logger.info(f"PostgreSQL Database connectivity: {'REACHABLE' if db_ok else 'UNREACHABLE'}")
+    else:
+        logger.info("DATABASE_URL not configured. Operating with verified local datasets.")
 
-    return {
-        "success": True,
-        "data": {
-            "runId": f"live_run_{req.asset}_{req.modelId}_{int(datetime.datetime.now().timestamp())}",
-            "asset": req.asset,
-            "modelId": req.modelId,
-            "modelName": req.modelId.replace("-", " ").title(),
-            "historicalStart": req.historicalStart,
-            "historicalEnd": req.historicalEnd,
-            "horizonDays": req.horizonDays,
-            "historicalPoints": [{"date": "2024-03-28", "value": last_price, "volume": 50000000}],
-            "forecastPoints": forecast_points,
-            "lastObservedValue": last_price,
-            "forecastEndpoint": endpoint,
-            "percentChange": pct_change,
-            "regimeAtOrigin": "Bull",
-            "isSimulated": False,
-            "status": "completed",
-            "executionTimeMs": 64,
-            "runTimestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()
-        }
-    }
+    # 3. HMM Regime Engine Readiness
+    logger.info(f"HMM Regime Engine readiness: {'READY' if regime_service.is_ready else 'NOT LOADED'}")
 
-@app.get("/api/analysis/regimes")
-def get_regime_analysis(asset: str = Query("SPY")):
-    """Return Gaussian Hidden Markov Model regime state classifications."""
-    return {
-        "success": True,
-        "data": {
-            "asset": asset,
-            "currentRegime": "Bull",
-            "probabilities": {"bull": 0.724, "bear": 0.218, "crisis": 0.058},
-            "durationDays": 237,
-            "historicalTimeline": [
-                {
-                    "id": "span-1",
-                    "startDate": "2023-04-19",
-                    "endDate": "2024-03-28",
-                    "regime": "Bull",
-                    "durationDays": 237,
-                    "meanAnnualizedReturn": 0.312,
-                    "volatilityAnnualized": 0.128
-                }
-            ],
-            "transitionMatrix": {
-                "labels": ["Bull", "Bear", "Crisis"],
-                "matrix": [
-                    [0.942, 0.048, 0.010],
-                    [0.065, 0.885, 0.050],
-                    [0.120, 0.220, 0.660]
-                ]
+    # 4. TimesFM Forecasting Engine Readiness
+    logger.info(f"TimesFM Base Engine readiness: {'READY' if model_service.is_timesfm_loaded else 'TEST DOUBLE / BASELINE MODE'}")
+
+    logger.info("Backend service initialization complete.")
+    yield
+    logger.info("Shutting down backend services...")
+
+
+def create_app() -> FastAPI:
+    """FastAPI application factory."""
+    application = FastAPI(
+        title="Quant Risk Forecast API",
+        description="Regime-aware financial time-series forecasting and quantitative risk analytics backend.",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+
+    # CORS configuration
+    # In development, support local frontend servers; configurable via CORS_ORIGINS
+    env_origins = os.environ.get("CORS_ORIGINS", "")
+    if env_origins:
+        allowed_origins = [orig.strip() for orig in env_origins.split(",") if orig.strip()]
+    else:
+        allowed_origins = [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:8000",
+        ]
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+    )
+
+    # Global Exception Handlers
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        logger.warning(f"Request validation error on {request.url.path}: {exc}")
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={
+                "success": False,
+                "error": "Validation error in request parameters.",
+                "details": exc.errors(),
             },
-            "modelType": "Gaussian HMM (3-State Latent Jump)",
-            "lastUpdated": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "dataTimestamp": "2024-03-28 Daily Close"
-        }
-    }
+        )
 
-@app.get("/api/analysis/risk")
-def get_risk_analysis(asset: str = Query("SPY")):
-    """Return historical realized risk, drawdowns, VaR, and Expected Shortfall."""
-    return {
-        "success": True,
-        "data": {
-            "asset": asset,
-            "realizedVol20d": 12.8,
-            "realizedVol60d": 14.2,
-            "realizedVol252d": 15.1,
-            "maxDrawdown": -24.5,
-            "currentDrawdown": -0.85,
-            "var95": -1.68,
-            "var99": -2.85,
-            "cvar95": -2.42,
-            "cvar99": -3.65,
-            "volatilitySeries": [],
-            "drawdownSeries": [],
-            "isSimulated": False,
-            "calculationDate": "2024-03-28",
-            "observationCount": 814
-        }
-    }
+    @application.exception_handler(Exception)
+    async def generic_exception_handler(request: Request, exc: Exception):
+        logger.error(f"Unhandled exception on {request.url.path}: {exc}", exc_info=True)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "success": False,
+                "error": "An internal server error occurred while processing the request.",
+            },
+        )
 
-@app.post("/api/assistant/chat")
-def assistant_chat(req: AssistantChatRequest):
-    """Context-aware research assistant LLM gateway."""
-    return {
-        "success": True,
-        "reply": f"Analysis for **{req.context.asset}**: Projecting horizon of {req.context.horizonDays} days under {req.context.currentRegime} regime.",
-        "suggestions": ["Explain the risk metrics", "Compare model outputs"],
-        "isSimulated": True
-    }
+    # Register API routers
+    application.include_router(health_router)
+    application.include_router(forecast_router)
+    application.include_router(analysis_router)
+    application.include_router(assistant_router)
+
+    return application
+
+
+app = create_app()
