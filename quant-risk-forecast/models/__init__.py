@@ -16,6 +16,8 @@ from models.cache import cache, ModelCache
 from models.model_manager import ModelManager
 from models.expert_loader import expert_loader, ExpertLoader
 from models.router import MoERouter, MoEInferenceEngine, RoutingDecision, ForecastResult
+from models.regime_service import RegimeService, regime_service, RegimeAnalysisResult
+from models.service import ModelLayerService, model_layer_service, ModelLayerOutput
 
 __all__ = [
     "BASE_MODEL_PATH",
@@ -33,4 +35,10 @@ __all__ = [
     "MoEInferenceEngine",
     "RoutingDecision",
     "ForecastResult",
+    "RegimeService",
+    "regime_service",
+    "RegimeAnalysisResult",
+    "ModelLayerService",
+    "model_layer_service",
+    "ModelLayerOutput",
 ]

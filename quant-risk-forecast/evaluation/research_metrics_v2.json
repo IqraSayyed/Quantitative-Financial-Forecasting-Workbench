@@ -1,0 +1,68 @@
+{
+  "n_samples": 258,
+  "date_range": [
+    "2024-01-02",
+    "2026-03-02"
+  ],
+  "tickers": [
+    "AAPL",
+    "MSFT",
+    "AMZN",
+    "JPM",
+    "XOM"
+  ],
+  "models": {
+    "Base_TimesFM": {
+      "daily_mae": 0.0115321970746903,
+      "daily_rmse": 0.015442258508717136,
+      "cum_mae": 0.06469151862832002,
+      "cum_rmse": 0.08315539345103062,
+      "cum_directional_accuracy": 0.5542635658914729,
+      "daily_directional_accuracy": 0.49670542635658915,
+      "mean_bias": 0.004404052283412727
+    },
+    "Shrunk_TimesFM": {
+      "daily_mae": 0.011313018022653784,
+      "daily_rmse": 0.015276598922778354,
+      "cum_mae": 0.054854958325393444,
+      "cum_rmse": 0.06963965899461134,
+      "cum_directional_accuracy": 0.5542635658914729,
+      "daily_directional_accuracy": 0.49670542635658915,
+      "mean_bias": -0.013887430577315101
+    },
+    "Zero_Baseline": {
+      "daily_mae": 0.011308704916200087,
+      "daily_rmse": 0.015277965485241062,
+      "cum_mae": 0.05498971680338068,
+      "cum_rmse": 0.06958472451227206,
+      "cum_directional_accuracy": 0.0,
+      "daily_directional_accuracy": 0.03527131782945737,
+      "mean_bias": -0.015813838603884675
+    },
+    "Hist_Mean_Baseline": {
+      "daily_mae": 0.011349747139715063,
+      "daily_rmse": 0.01529985211984536,
+      "cum_mae": 0.056704404280167216,
+      "cum_rmse": 0.07288737492911708,
+      "cum_directional_accuracy": 0.5348837209302325,
+      "daily_directional_accuracy": 0.5048449612403101,
+      "mean_bias": 0.00027013102243112966
+    }
+  },
+  "statistical_tests": {
+    "Base_TimesFM_vs_Zero_Baseline": {
+      "t_statistic": 3.81707425061392,
+      "p_value_parametric": 0.0001692820021607887,
+      "wilcoxon_stat": 12864.0,
+      "p_value_nonparametric": 0.0013654644050480258,
+      "significant_at_05": true
+    },
+    "Shrunk_TimesFM_vs_Zero_Baseline": {
+      "t_statistic": -0.45720454340434413,
+      "p_value_parametric": 0.6479102686855176,
+      "wilcoxon_stat": 15472.0,
+      "p_value_nonparametric": 0.3038978815120982,
+      "significant_at_05": false
+    }
+  }
+}

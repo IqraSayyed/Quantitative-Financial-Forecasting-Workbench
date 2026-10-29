@@ -1,0 +1,11 @@
+{
+  "version": "v2_leakage_free",
+  "training_period": "2004-05-31 to 2020-12-29",
+  "validation_period": "2021-01-01 to 2023-12-29",
+  "test_period": "2024-01-01 to 2026-07-13",
+  "training_samples": 2691,
+  "validation_samples": 481,
+  "test_samples": 403,
+  "vix_reference_size": 0,
+  "converged": true
+}

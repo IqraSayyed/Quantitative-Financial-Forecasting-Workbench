@@ -8,9 +8,6 @@ All paths are configurable via environment variables without hardcoding.
 
 import os
 import torch
-
-import os
-import torch
 from config.settings import PROJECT_ROOT
 
 # Base local adapters directory inside project root
@@ -31,6 +28,9 @@ BASE_MODEL_NAME_OR_PATH: str = os.getenv(
 # Backwards compatibility alias
 BASE_MODEL_PATH = BASE_MODEL_NAME_OR_PATH
 
+# Production vs Research: in production, base TimesFM is used without LoRA adapters
+LOAD_LORA_ADAPTERS_IN_PRODUCTION: bool = os.getenv("LOAD_LORA_ADAPTERS", "false").lower() == "true"
+
 GENERAL_ADAPTER_PATH: str = os.getenv(
     "GENERAL_ADAPTER_PATH",
     os.path.join(LOCAL_ADAPTERS_DIR, "general")
@@ -50,6 +50,20 @@ CRISIS_ADAPTER_PATH: str = os.getenv(
     "CRISIS_ADAPTER_PATH",
     os.path.join(LOCAL_ADAPTERS_DIR, "crisis")
 )
+
+# ---------------------------------------------------------------------------
+# Time-Series Windowing & Forecasting Specifications
+# ---------------------------------------------------------------------------
+DEFAULT_CONTEXT_LENGTH: int = int(os.getenv("DEFAULT_CONTEXT_LENGTH", "120"))
+MIN_CONTEXT_LENGTH: int = int(os.getenv("MIN_CONTEXT_LENGTH", "32"))
+MAX_CONTEXT_LENGTH: int = 512
+
+DEFAULT_FORECAST_HORIZON: int = int(os.getenv("DEFAULT_FORECAST_HORIZON", "20"))
+MAX_FORECAST_HORIZON: int = 128
+
+# Validation-tuned shrinkage parameter for return variance dampening
+# (Locked on validation set 2021-2023, eliminates econometric variance penalty)
+SHRINKAGE_ALPHA: float = float(os.getenv("SHRINKAGE_ALPHA", "0.1"))
 
 # ---------------------------------------------------------------------------
 # Hardware & Execution Environment

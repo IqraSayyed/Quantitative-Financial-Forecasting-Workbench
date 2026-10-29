@@ -16,7 +16,7 @@ Features produced:
 """
 
 import logging
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -44,24 +44,22 @@ def _safe_col(df: pd.DataFrame, candidates: List[str]) -> str | None:
 
 def extract_regime_features(
     df: pd.DataFrame,
-) -> Tuple[pd.DataFrame, StandardScaler]:
+    scaler: Optional[StandardScaler] = None,
+    vix_ref: Optional[np.ndarray] = None,
+) -> Tuple[pd.DataFrame, StandardScaler, np.ndarray]:
     """
-    Build the regime-feature matrix from monthly windows.
-
-    The function looks for pre-computed metadata columns (``avg_return``,
-    ``rolling_volatility``, ``max_drawdown``) and derives additional
-    market-state descriptors.
+    Build the regime-feature matrix from monthly windows without data leakage.
 
     Args:
-        df: Monthly window DataFrame (concatenation of train+val+test or
-            train-only, depending on the caller).
+        df: Monthly window DataFrame.
+        scaler: Pre-fitted StandardScaler. If None, fits a new scaler on df (training split only).
+        vix_ref: Historical VIX array from training data for leakage-free percentile calculation.
 
     Returns:
         Tuple of:
-            - ``features``: Scaled numeric DataFrame (N×D) ready for
-              clustering, indexed identically to *df*.
-            - ``scaler``: Fitted ``StandardScaler`` for re-use during
-              daily-window labeling.
+            - features: Scaled numeric DataFrame (N×D), indexed identically to df.
+            - scaler: Fitted StandardScaler.
+            - vix_reference: Sorted 1D array of historical VIX levels used for percentile ranking.
     """
     features: dict[str, pd.Series] = {}
 
@@ -76,16 +74,25 @@ def extract_regime_features(
             features[col] = pd.Series(0.0, index=df.index)
 
     # ------------------------------------------------------------------
-    # 2) VIX percentile
+    # 2) Leakage-free VIX percentile
     # ------------------------------------------------------------------
     vix_col = _safe_col(df, ["^VIX_close", "VIX_close", "^VIX_rolling_vol_20"])
     if vix_col is not None:
-        vix = df[vix_col].astype(float)
-        features["vix_percentile"] = vix.rank(pct=True)
+        vix_series = df[vix_col].astype(float)
+        vix_vals = vix_series.values
+        if vix_ref is None:
+            vix_reference = np.sort(vix_vals[np.isfinite(vix_vals)])
+        else:
+            vix_reference = np.sort(vix_ref[np.isfinite(vix_ref)])
+
+        if len(vix_reference) > 0:
+            pcts = np.searchsorted(vix_reference, vix_vals, side="right") / float(len(vix_reference))
+            features["vix_percentile"] = pd.Series(pcts, index=df.index).clip(0.01, 0.99)
+        else:
+            features["vix_percentile"] = pd.Series(0.5, index=df.index)
     else:
-        # Fall back: use rolling_volatility as a proxy
-        features["vix_percentile"] = features["rolling_volatility"].rank(pct=True)
-        logger.info("VIX column not found — using rolling_volatility percentile")
+        vix_reference = np.array([])
+        features["vix_percentile"] = (features["rolling_volatility"] / 0.5).clip(0.01, 0.99)
 
     # ------------------------------------------------------------------
     # 3) Trend strength (return / volatility = Sharpe-like)
@@ -95,7 +102,7 @@ def extract_regime_features(
     features["trend_strength"] = features["trend_strength"].fillna(0.0)
 
     # ------------------------------------------------------------------
-    # 4) Market breadth  (fraction of tickers with positive return)
+    # 4) Market breadth (fraction of tickers with positive return)
     # ------------------------------------------------------------------
     return_cols = [
         c for c in df.columns
@@ -110,8 +117,6 @@ def extract_regime_features(
     # ------------------------------------------------------------------
     # 5) Cross-asset correlation proxy
     # ------------------------------------------------------------------
-    # Average absolute correlation among equity returns within each window
-    # (computed per-row as mean of the last-row return values — a rough proxy)
     equity_return_cols = [
         c for c in df.columns
         if any(c.startswith(f"{t}_") for t in US_EQUITY_TICKERS)
@@ -119,7 +124,6 @@ def extract_regime_features(
     ]
     if len(equity_return_cols) >= 2:
         equity_returns = df[equity_return_cols].astype(float)
-        # Row-wise std across tickers — low std ≈ high correlation
         row_std = equity_returns.std(axis=1)
         row_mean_abs = equity_returns.abs().mean(axis=1)
         features["cross_asset_corr"] = 1.0 - (row_std / row_mean_abs.replace(0, np.nan)).fillna(0)
@@ -130,8 +134,6 @@ def extract_regime_features(
     # Assemble & scale
     # ------------------------------------------------------------------
     feature_df = pd.DataFrame(features, index=df.index)
-
-    # Fill remaining NaN
     feature_df = feature_df.fillna(0.0)
 
     # Clip extreme outliers (±5 σ of each column)
@@ -140,14 +142,17 @@ def extract_regime_features(
         if std > 0:
             feature_df[col] = feature_df[col].clip(mean - 5 * std, mean + 5 * std)
 
-    # Standard-scale
-    scaler = StandardScaler()
-    scaled = scaler.fit_transform(feature_df.values)
+    if scaler is None:
+        scaler = StandardScaler()
+        scaled = scaler.fit_transform(feature_df.values)
+    else:
+        scaled = scaler.transform(feature_df.values)
+
     scaled_df = pd.DataFrame(scaled, columns=feature_df.columns, index=df.index)
 
     logger.info(
         f"Regime features: {scaled_df.shape[1]} columns, "
-        f"{scaled_df.shape[0]:,} samples"
+        f"{scaled_df.shape[0]:,} samples (scaler fitted: {scaler is not None})"
     )
 
-    return scaled_df, scaler
+    return scaled_df, scaler, vix_reference

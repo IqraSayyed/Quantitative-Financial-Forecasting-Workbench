@@ -1,0 +1,101 @@
+{
+  "n_regimes": 4,
+  "covariance_type": "diag",
+  "feature_names": [
+    "avg_return",
+    "rolling_volatility",
+    "max_drawdown",
+    "vix_percentile",
+    "trend_strength",
+    "market_breadth",
+    "cross_asset_corr"
+  ],
+  "regimes": {
+    "0": {
+      "count": 979,
+      "frequency": 0.3638,
+      "avg_return": 0.000741,
+      "avg_volatility": 0.1609,
+      "avg_drawdown": -0.087,
+      "val_frequency": 0.2266,
+      "test_frequency": 0.4243
+    },
+    "1": {
+      "count": 606,
+      "frequency": 0.2252,
+      "avg_return": 0.000877,
+      "avg_volatility": 0.3846,
+      "avg_drawdown": -0.2403,
+      "val_frequency": 0.289,
+      "test_frequency": 0.1241
+    },
+    "2": {
+      "count": 765,
+      "frequency": 0.2843,
+      "avg_return": 0.000708,
+      "avg_volatility": 0.2488,
+      "avg_drawdown": -0.1484,
+      "val_frequency": 0.4054,
+      "test_frequency": 0.4268
+    },
+    "3": {
+      "count": 341,
+      "frequency": 0.1267,
+      "avg_return": 0.000828,
+      "avg_volatility": 0.6898,
+      "avg_drawdown": -0.3925,
+      "val_frequency": 0.079,
+      "test_frequency": 0.0248
+    }
+  },
+  "transition_matrix": [
+    [
+      0.5013993561243909,
+      0.1854568425107691,
+      0.2440637217078292,
+      0.06908007965701075
+    ],
+    [
+      0.28191578099043213,
+      0.2582732648359029,
+      0.3194838926013107,
+      0.14032706157235433
+    ],
+    [
+      0.32502603198093005,
+      0.24358322204529406,
+      0.34672758107372337,
+      0.08466316490005246
+    ],
+    [
+      0.18717492543875297,
+      0.24922986829153476,
+      0.20128681331727408,
+      0.36230839295243816
+    ]
+  ],
+  "startprob": [
+    0.0,
+    1.0,
+    1.6405964022332767e-121,
+    0.0
+  ],
+  "economic_labels": {
+    "0": "Low-Volatility Bull / Expansion",
+    "2": "Baseline Market Drift",
+    "1": "Elevated Volatility / Correction",
+    "3": "Acute Crisis / Crash"
+  },
+  "state_descriptions": {
+    "0": "Low-Volatility Bull / Expansion (Vol ~16.1%, DD ~-8.7%)",
+    "1": "Elevated Volatility / Correction (Vol ~38.5%, DD ~-24.0%)",
+    "2": "Baseline Market Drift (Vol ~24.9%, DD ~-14.8%)",
+    "3": "Acute Crisis / Crash (Vol ~69.0%, DD ~-39.2%)"
+  },
+  "ordered_by_volatility": [
+    0,
+    2,
+    1,
+    3
+  ]
+}
