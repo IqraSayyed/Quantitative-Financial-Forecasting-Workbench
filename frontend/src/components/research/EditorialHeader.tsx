@@ -6,16 +6,17 @@ interface EditorialHeaderProps {
   currentRegime?: RegimeType;
 }
 
-export const EditorialHeader: React.FC<EditorialHeaderProps> = ({ asset, currentRegime = 'Bull' }) => {
-  const getRegimeColor = (regime: RegimeType) => {
+export const EditorialHeader: React.FC<EditorialHeaderProps> = ({ asset, currentRegime }) => {
+  const regimeLabel = currentRegime ?? 'Unverified';
+  const regimeColor = getRegimeColor(regimeLabel);
+  function getRegimeColor(regime: RegimeType | undefined): string {
     switch (regime) {
       case 'Bull': return '#66b895';
       case 'Bear': return '#a31c1b';
       case 'Crisis': return '#d62828';
-      case 'Unverified':
       default: return '#c9a15a';
     }
-  };
+  }
 
   return (
     <div
@@ -61,7 +62,7 @@ export const EditorialHeader: React.FC<EditorialHeaderProps> = ({ asset, current
               lineHeight: 1.45
             }}
           >
-            A quantitative workbench uniting Google TimesFM foundation models with Low-Rank Adaptation (LoRA) and Hidden Markov regime routing for non-stationary financial risk analytics.
+            A quantitative workbench uniting TimesFM forecasting, independent Gaussian HMM regime analytics and historical risk measurement for non-stationary markets.
           </p>
         </div>
 
@@ -99,18 +100,19 @@ export const EditorialHeader: React.FC<EditorialHeaderProps> = ({ asset, current
                   width: '7px',
                   height: '7px',
                   borderRadius: '50%',
-                  backgroundColor: getRegimeColor(currentRegime)
+                  backgroundColor: regimeColor
                 }}
               />
               <span
+                title={currentRegime ? 'Regime at the forecast origin' : 'Regime not available for this run'}
                 style={{
                   fontSize: '13px',
                   fontWeight: 600,
                   fontFamily: 'var(--font-mono)',
-                  color: getRegimeColor(currentRegime)
+                  color: regimeColor
                 }}
               >
-                {currentRegime.toUpperCase()}
+                {regimeLabel.toUpperCase()}
               </span>
             </div>
           </div>

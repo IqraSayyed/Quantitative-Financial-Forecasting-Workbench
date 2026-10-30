@@ -31,6 +31,14 @@ US_EQUITY_TICKERS: List[str] = [
     "UNH", "XOM", "CVX", "CAT", "AMD",
 ]
 
+# US-listed ETFs used by the portfolio workspace. These are real fund prices
+# (not index levels) and are stored in the same OHLCV table as equities.
+ETF_TICKERS: List[str] = [
+    "SPY",      # SPDR S&P 500 ETF Trust
+    "QQQ",      # Invesco QQQ Trust (Nasdaq-100)
+    "GLD",      # SPDR Gold Shares
+]
+
 # Market indices
 INDEX_TICKERS: List[str] = [
     "^GSPC",    # S&P 500

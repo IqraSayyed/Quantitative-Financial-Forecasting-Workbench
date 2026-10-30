@@ -90,17 +90,20 @@ class AssistantService:
                 f"- **Active Model:** `{ctx.modelId}`\n"
                 f"- **Horizon:** {ctx.horizonDays} trading days\n"
                 f"- **Projected Trajectory:** {last_p} → {end_p} ({pct})\n\n"
-                f"**Research Note (Module 9):** In financial return forecasting, raw neural predictions "
-                f"suffer from an econometric variance penalty. The Zero-Return baseline minimizes MSE by eliminating "
-                f"variance. For optimal trade-off, evaluate the **TimesFM Shrunk Drift (alpha=0.2)** model, which "
-                f"beats the Zero Baseline in MAE while preserving 56.15% directional return accuracy."
+                f"Open the Models tab to compare registered methods over one shared window. "
+                f"Error metrics are reported only when genuinely observed prices are "
+                f"available after the evaluation origin; otherwise the comparison states "
+                f"that they cannot be computed."
             )
         elif "regime" in query or "hmm" in query:
             reply = (
                 f"### Regime Detection Architecture\n\n"
-                f"The current market state for **{ctx.asset}** is evaluated using a **6-state Gaussian Hidden Markov Model (HMM)**:\n"
-                f"- Features evaluated: 120-day mean return, annualized volatility, maximum drawdown, VIX percentile proxy, trend ratio, and market breadth.\n"
-                f"- State classification operates independently from model LoRA adapters to ensure unbiased risk evaluation."
+                f"The current market state for **{ctx.asset}** is a **4-state Gaussian Hidden Markov Model (HMM)** "
+                f"classification computed with causal forward filtering:\n"
+                f"- Features: trailing 20-day mean return, annualized volatility, maximum drawdown, "
+                f"VIX percentile proxy, trend ratio, market breadth and a constant cross-asset correlation proxy.\n"
+                f"- Regime labels are descriptive analytics, not trading signals, and are fully decoupled "
+                f"from the forecasting model."
             )
         else:
             reply = (

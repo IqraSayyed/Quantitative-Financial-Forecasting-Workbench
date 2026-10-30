@@ -1,153 +1,226 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AssetMetadata,
+  DataCoverage,
   ForecastResult,
+  HealthResponse,
   ModelCapability,
   RegimeType,
-  WorkspaceTab
+  WorkspaceTab,
 } from './types';
-import { apiClient, type AppDataMode } from './api/client';
-import type { HealthResponse } from './api/types';
+import { apiClient, describeError } from './api/client';
 import { TopNavbar } from './components/layout/TopNavbar';
 import { SettingsModal } from './components/layout/SettingsModal';
+import { PortfolioWorkspace } from './components/portfolio/PortfolioWorkspace';
 import { ResearchWorkspace } from './components/research/ResearchWorkspace';
 import { ModelsWorkspace } from './components/models/ModelsWorkspace';
 import { RegimesRiskWorkspace } from './components/regimes/RegimesRiskWorkspace';
-import { ResearchAssistantDrawer } from './components/assistant/ResearchAssistantDrawer';
-import { SUPPORTED_ASSETS, SUPPORTED_MODELS } from './api/mockData';
+import { ReportsWorkspace } from './components/reports/ReportsWorkspace';
+
+const PREFERRED_MODEL_ORDER = ['timesfm-base', 'timesfm-shrunk-0.2', 'hist-mean-baseline', 'zero-baseline'];
+
+function shiftYears(isoDate: string, years: number): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCFullYear(date.getUTCFullYear() + years);
+  return date.toISOString().slice(0, 10);
+}
+
+function pickModel(models: ModelCapability[], current: string): string {
+  if (models.some((model) => model.id === current && model.status !== 'not_available')) return current;
+  for (const id of PREFERRED_MODEL_ORDER) {
+    const match = models.find((model) => model.id === id && model.status !== 'not_available');
+    if (match) return match.id;
+  }
+  return models.find((model) => model.status !== 'not_available')?.id ?? models[0]?.id ?? '';
+}
 
 export function App() {
-  // Navigation & Workspace State
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('research');
+  // The application opens on the portfolio workspace with the predefined
+  // paper portfolio selected.
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('portfolio');
+  const [activePortfolioId, setActivePortfolioId] = useState<number | null>(null);
 
-  // Capabilities & Assets
-  const [assets, setAssets] = useState<AssetMetadata[]>(SUPPORTED_ASSETS);
-  const [models, setModels] = useState<ModelCapability[]>(SUPPORTED_MODELS);
+  // Workspace metadata (authoritative, backend-served)
+  const [assets, setAssets] = useState<AssetMetadata[]>([]);
+  const [models, setModels] = useState<ModelCapability[]>([]);
+  const [dataCoverage, setDataCoverage] = useState<DataCoverage | null>(null);
+  const [isLoadingMetadata, setIsLoadingMetadata] = useState<boolean>(true);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
 
-  // Experiment Configuration
-  const [selectedAsset, setSelectedAsset] = useState<string>('SPY');
-  const [startDate, setStartDate] = useState<string>('2021-01-04');
-  const [endDate, setEndDate] = useState<string>('2024-03-28');
+  // Experiment configuration
+  const [selectedAsset, setSelectedAsset] = useState<string>('');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
   const [horizonDays, setHorizonDays] = useState<number>(30);
-  const [selectedModel, setSelectedModel] = useState<string>('timesfm-regime-routed');
+  const [selectedModel, setSelectedModel] = useState<string>('');
 
-  // Forecast Execution State
+  // Forecast execution
   const [forecastData, setForecastData] = useState<ForecastResult | null>(null);
-  const [currentRegime, setCurrentRegime] = useState<RegimeType>('Bull');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [forecastError, setForecastError] = useState<string | null>(null);
+  const forecastAbortRef = useRef<AbortController | null>(null);
 
-  // Data Mode & Backend Health
-  const [dataMode, setDataMode] = useState<AppDataMode>(apiClient.getConfig().mode);
+  // Backend health
   const [backendHealth, setBackendHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
 
-  // Modals & Panels
+  // Panels
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [isAssistantOpen, setIsAssistantOpen] = useState<boolean>(false);
 
+  const activeAsset = useMemo(
+    () => assets.find((asset) => asset.symbol === selectedAsset),
+    [assets, selectedAsset],
+  );
+  const currentRegime: RegimeType | undefined = forecastData?.regimeAtOrigin ?? undefined;
+
+  // -------------------------------------------------------------------
   // Health probe
+  // -------------------------------------------------------------------
   const checkHealth = useCallback(async () => {
     try {
-      const health = await apiClient.checkHealth();
+      const health = await apiClient.getHealth();
       setBackendHealth(health);
       setHealthError(null);
-    } catch (err: unknown) {
+    } catch (error) {
       setBackendHealth(null);
-      setHealthError(err instanceof Error ? err.message : 'Backend unreachable');
+      setHealthError(describeError(error));
+    }
+  }, []);
+
+  // -------------------------------------------------------------------
+  // Metadata: assets and model capabilities come from the backend
+  // -------------------------------------------------------------------
+  const loadMetadata = useCallback(async () => {
+    setIsLoadingMetadata(true);
+    setMetadataError(null);
+    try {
+      const [assetsResponse, capabilities] = await Promise.all([
+        apiClient.getAssets(),
+        apiClient.getCapabilities(),
+      ]);
+
+      setAssets(assetsResponse.assets);
+      setDataCoverage(assetsResponse.dataCoverage);
+      setModels(capabilities.models);
+
+      const preferredAsset = assetsResponse.defaultAsset ?? assetsResponse.assets[0]?.symbol ?? '';
+      setSelectedAsset((current) =>
+        assetsResponse.assets.some((asset) => asset.symbol === current) ? current : preferredAsset,
+      );
+      setSelectedModel((current) => pickModel(capabilities.models, current));
+    } catch (error) {
+      setAssets([]);
+      setModels([]);
+      setDataCoverage(null);
+      setMetadataError(describeError(error));
+    } finally {
+      setIsLoadingMetadata(false);
     }
   }, []);
 
   useEffect(() => {
-    checkHealth();
-  }, [checkHealth]);
+    void checkHealth();
+    void loadMetadata();
+  }, [checkHealth, loadMetadata]);
 
-  // Load Capabilities
+  // Keep the date window inside the selected asset's real coverage.
   useEffect(() => {
-    let isMounted = true;
-    const fetchCapabilities = async () => {
-      try {
-        const caps = await apiClient.getCapabilities();
-        if (isMounted) {
-          if (caps.supportedAssets.length > 0) setAssets(caps.supportedAssets);
-          if (caps.models.length > 0) setModels(caps.models);
-        }
-      } catch (err) {
-        console.warn('Failed to fetch capabilities from backend, using default models:', err);
-      }
-    };
-    fetchCapabilities();
-    return () => { isMounted = false; };
-  }, [dataMode]);
+    if (!activeAsset) return;
+    setEndDate(activeAsset.historicalEnd);
+    const proposedStart = shiftYears(activeAsset.historicalEnd, -2);
+    setStartDate(proposedStart < activeAsset.historicalStart ? activeAsset.historicalStart : proposedStart);
+  }, [activeAsset]);
 
-  // Run Forecast Action
-  const handleRunForecast = useCallback(async () => {
+  // -------------------------------------------------------------------
+  // Forecast execution with cancellation of superseded requests
+  // -------------------------------------------------------------------
+  const runForecast = useCallback(async () => {
+    if (!selectedAsset || !selectedModel || !startDate || !endDate) return;
+
+    forecastAbortRef.current?.abort();
+    const controller = new AbortController();
+    forecastAbortRef.current = controller;
+
     setIsLoading(true);
     setForecastError(null);
 
     try {
-      const res = await apiClient.runForecast({
-        asset: selectedAsset,
-        historicalStart: startDate,
-        historicalEnd: endDate,
-        horizonDays,
-        modelId: selectedModel,
-        includeConfidenceIntervals: true,
-        includeBacktestGroundTruth: true
-      });
-
-      if (res.success && res.data) {
-        setForecastData(res.data);
-        if (res.data.regimeAtOrigin) {
-          setCurrentRegime(res.data.regimeAtOrigin);
-        }
-      } else {
-        setForecastError(res.error || 'Failed to complete forecast computation');
-      }
-    } catch (err: unknown) {
-      setForecastError(err instanceof Error ? err.message : 'Execution failed');
+      const result = await apiClient.runForecast(
+        {
+          asset: selectedAsset,
+          historicalStart: startDate,
+          historicalEnd: endDate,
+          horizonDays,
+          modelId: selectedModel,
+          includeConfidenceIntervals: true,
+          includeBacktestGroundTruth: false,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setForecastData(result);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setForecastData(null);
+      setForecastError(describeError(error));
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) setIsLoading(false);
     }
-  }, [selectedAsset, startDate, endDate, horizonDays, selectedModel]);
+  }, [selectedAsset, selectedModel, startDate, endDate, horizonDays]);
 
-  // Initial Forecast Run on Mount
   useEffect(() => {
-    handleRunForecast();
-  }, [selectedAsset, selectedModel, horizonDays, handleRunForecast]);
+    if (isLoadingMetadata || metadataError) return;
+    void runForecast();
+  }, [runForecast, isLoadingMetadata, metadataError]);
 
-  // Reset Configuration
-  const handleResetConfig = () => {
-    setSelectedAsset('SPY');
-    setStartDate('2021-01-04');
-    setEndDate('2024-03-28');
-    setHorizonDays(30);
-    setSelectedModel('timesfm-regime-routed');
+  // Clear stale results as soon as the selection changes.
+  const handleAssetChange = (asset: string) => {
+    forecastAbortRef.current?.abort();
+    setForecastData(null);
     setForecastError(null);
+    setSelectedAsset(asset);
   };
 
-  const handleModeChange = (newMode: AppDataMode) => {
-    apiClient.setMode(newMode);
-    setDataMode(newMode);
-    checkHealth();
+  const handleModelChange = (modelId: string) => {
+    forecastAbortRef.current?.abort();
+    setForecastData(null);
+    setForecastError(null);
+    setSelectedModel(modelId);
+  };
+
+  const handleHorizonChange = (horizon: number) => {
+    forecastAbortRef.current?.abort();
+    setForecastData(null);
+    setForecastError(null);
+    setHorizonDays(horizon);
+  };
+
+  const handleResetConfig = () => {
+    if (!activeAsset) return;
+    setSelectedAsset(activeAsset.symbol);
+    setEndDate(activeAsset.historicalEnd);
+    setStartDate(
+      shiftYears(activeAsset.historicalEnd, -2) < activeAsset.historicalStart
+        ? activeAsset.historicalStart
+        : shiftYears(activeAsset.historicalEnd, -2),
+    );
+    setHorizonDays(30);
+    setSelectedModel(pickModel(models, ''));
+    setForecastError(null);
   };
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#06110c' }}>
-      {/* Persistent Application Shell Navbar */}
       <TopNavbar
         activeTab={activeTab}
         onTabChange={setActiveTab}
         selectedAsset={selectedAsset}
-        dataMode={dataMode}
         backendHealth={backendHealth}
         healthError={healthError}
+        dataCoverage={dataCoverage}
         onOpenSettings={() => setIsSettingsOpen(true)}
-        onToggleAssistant={() => setIsAssistantOpen(!isAssistantOpen)}
-        isAssistantOpen={isAssistantOpen}
       />
 
-      {/* Main Workspace Canvas */}
       <main
         style={{
           flex: 1,
@@ -155,69 +228,112 @@ export function App() {
           maxWidth: '1440px',
           margin: '0 auto',
           padding: '24px 32px',
-          boxSizing: 'border-box'
+          boxSizing: 'border-box',
         }}
       >
-        {activeTab === 'research' && (
-          <ResearchWorkspace
-            assets={assets}
-            models={models}
-            selectedAsset={selectedAsset}
-            startDate={startDate}
-            endDate={endDate}
-            horizonDays={horizonDays}
-            selectedModel={selectedModel}
-            forecastData={forecastData}
-            currentRegime={currentRegime}
-            isLoading={isLoading}
-            error={forecastError}
-            onAssetChange={setSelectedAsset}
-            onStartDateChange={setStartDate}
-            onEndDateChange={setEndDate}
-            onHorizonChange={setHorizonDays}
-            onModelChange={setSelectedModel}
-            onRunAnalysis={handleRunForecast}
-            onReset={handleResetConfig}
-          />
+        {isLoadingMetadata && (
+          <div style={{ padding: '80px 24px', textAlign: 'center', color: '#8f9a92', fontFamily: 'var(--font-mono)' }}>
+            LOADING ASSETS AND MODEL CAPABILITIES FROM THE BACKEND...
+          </div>
         )}
 
-        {activeTab === 'models' && (
-          <ModelsWorkspace
-            assets={assets}
-            models={models}
-            selectedAsset={selectedAsset}
-            onAssetChange={setSelectedAsset}
-          />
+        {!isLoadingMetadata && metadataError && (
+          <div
+            style={{
+              padding: '24px',
+              backgroundColor: '#170c0c',
+              border: '1px solid #a31c1b',
+              borderRadius: '4px',
+              color: '#f1eae1',
+            }}
+          >
+            <div style={{ color: '#a31c1b', fontWeight: 600, marginBottom: '6px' }}>
+              Backend unavailable
+            </div>
+            <div style={{ fontSize: '13px', color: '#8f9a92', marginBottom: '14px' }}>{metadataError}</div>
+            <button
+              onClick={() => void loadMetadata()}
+              style={{
+                padding: '8px 18px',
+                backgroundColor: '#a31c1b',
+                color: '#f1eae1',
+                borderRadius: '3px',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '12px',
+              }}
+            >
+              Retry connection
+            </button>
+          </div>
         )}
 
-        {activeTab === 'regimes-risk' && (
-          <RegimesRiskWorkspace
-            assets={assets}
-            selectedAsset={selectedAsset}
-            onAssetChange={setSelectedAsset}
-          />
+        {!isLoadingMetadata && !metadataError && assets.length === 0 && (
+          <div style={{ padding: '60px 24px', textAlign: 'center', color: '#8f9a92', fontSize: '13px' }}>
+            The backend reported an empty asset universe. No analysis can be shown for this configuration.
+          </div>
+        )}
+
+        {!isLoadingMetadata && !metadataError && assets.length > 0 && activeAsset && (
+          <>
+            {activeTab === 'portfolio' && (
+              <PortfolioWorkspace
+                assets={assets}
+                portfolioId={activePortfolioId}
+                onPortfolioChange={setActivePortfolioId}
+              />
+            )}
+
+            {activeTab === 'research' && (
+              <ResearchWorkspace
+                assets={assets}
+                models={models}
+                selectedAsset={selectedAsset}
+                startDate={startDate}
+                endDate={endDate}
+                horizonDays={horizonDays}
+                selectedModel={selectedModel}
+                forecastData={forecastData}
+                currentRegime={currentRegime}
+                isLoading={isLoading}
+                error={forecastError}
+                onAssetChange={handleAssetChange}
+                onStartDateChange={setStartDate}
+                onEndDateChange={setEndDate}
+                onHorizonChange={handleHorizonChange}
+                onModelChange={handleModelChange}
+                onRunAnalysis={runForecast}
+                onReset={handleResetConfig}
+              />
+            )}
+
+            {activeTab === 'models' && (
+              <ModelsWorkspace
+                assets={assets}
+                models={models}
+                selectedAsset={selectedAsset}
+                onAssetChange={handleAssetChange}
+              />
+            )}
+
+            {activeTab === 'regimes-risk' && (
+              <RegimesRiskWorkspace
+                assets={assets}
+                selectedAsset={selectedAsset}
+                onAssetChange={handleAssetChange}
+              />
+            )}
+
+            {activeTab === 'reports' && <ReportsWorkspace portfolioId={activePortfolioId} />}
+          </>
         )}
       </main>
 
-      {/* Collapsible Research Copilot Assistant Drawer */}
-      <ResearchAssistantDrawer
-        isOpen={isAssistantOpen}
-        onClose={() => setIsAssistantOpen(false)}
-        activeAsset={selectedAsset}
-        activeModel={selectedModel}
-        horizonDays={horizonDays}
-        currentRegime={currentRegime}
-        forecastData={forecastData}
-      />
-
-      {/* Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
-        dataMode={dataMode}
-        onModeChange={handleModeChange}
         backendHealth={backendHealth}
         healthError={healthError}
+        dataCoverage={dataCoverage}
         onCheckHealth={checkHealth}
       />
     </div>

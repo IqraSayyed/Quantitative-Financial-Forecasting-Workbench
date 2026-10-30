@@ -46,26 +46,17 @@ def test_baselines_are_finite_and_horizon_exact():
         assert np.all(np.isfinite(out))
 
 
-def test_adapter_uses_module5_interface_for_base_model():
+def test_adapter_uses_base_model_without_adapters():
     manager = FakeModelManager(np.linspace(0.001, 0.002, 5))
-    adapter = TimesFMForecastAdapter("timesfm-base", "Base", delegate=manager)
+    adapter = TimesFMForecastAdapter(manager)
 
     out = adapter.predict(np.zeros(120), 5)
 
     assert out.shape == (5,)
-    assert manager.calls[0]["horizon"] == 5          # horizon forwarded
-    assert manager.calls[0]["use_adapter"] is False  # production path: base model
-
-
-def test_adapter_uses_named_expert_adapter():
-    manager = FakeModelManager(np.zeros((1, 3)))
-    adapter = TimesFMForecastAdapter("timesfm-lora-bull", "Bull", delegate=manager, adapter_name="bull")
-
-    out = adapter.predict(np.zeros(120), 3)
-
-    assert out.shape == (3,)
-    assert manager.calls[0]["adapter_name"] == "bull"
-    assert manager.calls[0]["use_adapter"] is True
+    assert manager.calls[0]["horizon"] == 5  # horizon forwarded
+    # Production inference path never enables a LoRA expert adapter.
+    assert manager.calls[0]["adapter_name"] is None
+    assert manager.calls[0]["use_adapter"] is False
 
 
 def test_boundary_rejects_wrong_length_and_non_finite():
@@ -88,16 +79,47 @@ def test_registered_models_match_reported_availability():
         # Every registered model satisfies the typed boundary.
         assert hasattr(service._active_models[model_id], "predict")
 
-    # Availability is reported truthfully: production ids appear only when loaded.
+    # Availability is reported truthfully: neural ids appear only when loaded.
     if not service.is_timesfm_loaded:
         assert "timesfm-base" not in available
-        assert "timesfm-lora-general" not in available
+    # No MoE routing / per-regime expert models are registered.
+    assert not any("lora" in model_id or "regime-routed" in model_id for model_id in available)
 
 
 def test_capabilities_only_mark_timesfm_available_when_loaded():
     service = ModelService()
-    statuses = {m.id: m.status for m in service.get_capabilities()}
+    capabilities = service.get_capabilities()
+    statuses = {m.id: m.status for m in capabilities}
 
     expected = "available" if service.is_timesfm_loaded else "not_available"
     assert statuses["timesfm-base"] == expected
-    assert statuses["timesfm-lora-general"] == expected
+    assert statuses["zero-baseline"] == "available"
+    assert statuses["timesfm-shrunk-0.2"] == "available"
+
+    # No MoE expert or routing models are advertised.
+    ids = [m.id for m in capabilities]
+    assert not any("lora" in model_id or "regime-routed" in model_id for model_id in ids)
+    assert {m.methodKind for m in capabilities} == {"neural", "baseline", "shrinkage"}
+
+
+def test_neural_requests_fail_explicitly_when_loading_is_disabled():
+    service = ModelService()
+    if service.is_timesfm_loaded or service.model_loading_enabled:
+        pytest.skip("neural loading is enabled in this environment")
+
+    from services.model_service import ModelNotReadyError
+
+    with pytest.raises(ModelNotReadyError, match="TimesFM"):
+        service._resolve_model("timesfm-base", allow_simulated=False)
+
+
+def test_simulation_requires_explicit_opt_in():
+    service = ModelService()
+    instance, simulated = service._resolve_model("test-double", allow_simulated=True)
+    assert simulated is True
+    assert instance.id == "test-double"
+
+    from services.model_service import ModelNotReadyError
+
+    with pytest.raises(ModelNotReadyError):
+        service._resolve_model("unknown-model", allow_simulated=False)

@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests (offline dataset)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: quant-risk-forecast
+    env:
+      # Offline and deterministic: local Parquet snapshot, no neural weight
+      # loading, SQLite for portfolio storage, no live database.
+      MARKET_DATA_SOURCE: local
+      MODEL_LOADING_ENABLED: "false"
+      PORTFOLIO_DATABASE_URL: sqlite:///./data/ci_portfolios.db
+      DATABASE_URL: ""
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: quant-risk-forecast/requirements.txt
+
+      - name: Install CPU-only PyTorch first (avoids multi-GB CUDA wheels)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run backend test suite
+        run: python -m pytest -q
+
+      - name: Verify the committed market-data snapshot still loads
+        run: python -c "from services.market_data_service import market_data_service as m; c=m.get_data_coverage(); print(c.source, c.assetCount, c.observationCount); assert c.source != 'unavailable' and c.assetCount > 0"
+
+  database:
+    name: Database integration tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: quant-risk-forecast
+    env:
+      DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/quant_risk
+      MARKET_DATA_SOURCE: postgres
+      MODEL_LOADING_ENABLED: "false"
+      # Seeding a shorter window keeps the CI job fast; the suite only requires
+      # >250 observations per asset.
+      START_DATE: "2015-01-01"
+      PYTHONUNBUFFERED: "1"
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: quant_risk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: quant-risk-forecast/requirements.txt
+
+      - name: Install CPU-only PyTorch first
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Create schema
+        run: python -c "from database.init_db import initialize_database; initialize_database()"
+
+      - name: Seed real market data through the project ETL
+        run: python -c "from etl.pipeline import run_pipeline; run_pipeline()"
+
+      - name: Run database integration tests
+        run: python -m pytest -q -m database
+
+  frontend:
+    name: Frontend lint, typecheck, tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc -b
+
+      - name: Unit and component tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build

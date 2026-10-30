@@ -121,7 +121,12 @@ class MarketDataService:
 
         from config.database import get_database_url, test_connection, engine
 
-        db_url = get_database_url()
+        # MARKET_DATA_SOURCE=local pins the validated local snapshot (used by the
+        # test suite so results do not depend on a reachable database).
+        source_preference = os.environ.get("MARKET_DATA_SOURCE", "auto").strip().lower()
+        db_url = get_database_url() if source_preference != "local" else ""
+        if source_preference == "local":
+            logger.info("MARKET_DATA_SOURCE=local: using the local Parquet snapshot.")
         if db_url and test_connection():
             try:
                 logger.info("Loading market data from configured PostgreSQL database...")
@@ -249,7 +254,8 @@ class MarketDataService:
         from config.database import get_database_url, test_connection
 
         df = self._load_raw_data()
-        db_url = get_database_url()
+        source_preference = os.environ.get("MARKET_DATA_SOURCE", "auto").strip().lower()
+        db_url = get_database_url() if source_preference != "local" else ""
         db_reachable = bool(db_url) and self._source == "postgres" and test_connection()
 
         as_of = str(df["date"].max()) if not df.empty else None
@@ -304,7 +310,7 @@ class MarketDataService:
 
             catalog_info = ASSET_CATALOG.get(ticker, {
                 "name": f"{ticker} Asset",
-                "class": "Equities",
+                "class": "Unknown",
                 "currency": "USD",
             })
 
@@ -313,15 +319,33 @@ class MarketDataService:
             obs_count = len(sub)
             last_close = float(sub["close"].iloc[-1])
 
-            # Audit checks
+            # Audit checks derived from the served observations only.
             missing_bars = int(sub["close"].isna().sum())
             tail_zeros = self._count_trailing_frozen_days(sub["close"].values)
+            has_adj_close = bool(sub["adj_close"].notna().any())
+            adj_differs = False
+            if has_adj_close:
+                adj = sub["adj_close"].to_numpy(dtype=np.float64)
+                raw = sub["close"].to_numpy(dtype=np.float64)
+                adj_differs = bool(np.any(np.abs(adj - raw) > 1e-9))
 
             status = "VERIFIED"
+            audit_notes: List[str] = []
             if obs_count < MIN_OBSERVATIONS:
                 status = "UNVERIFIED"
+                audit_notes.append(
+                    f"Only {obs_count} observations; {MIN_OBSERVATIONS} required for analytics."
+                )
             elif tail_zeros >= 5:
                 status = "WARNING"
+                audit_notes.append(
+                    f"{tail_zeros} consecutive trailing identical closes detected."
+                )
+            audit_notes.append("Analytics use the raw `close` series, not `adj_close`.")
+            if adj_differs:
+                audit_notes.append(
+                    "`adj_close` differs from `close`; served charts are unadjusted prices."
+                )
 
             metadata_list.append(AssetMetadata(
                 symbol=ticker,
@@ -335,9 +359,10 @@ class MarketDataService:
                 currency=catalog_info["currency"],
                 dataQualityAudit=DataQualityAudit(
                     missingBars=missing_bars,
-                    splitAdjusted=True,
-                    dividendAdjusted=True,
+                    splitAdjusted=has_adj_close,
+                    dividendAdjusted=adj_differs,
                     verificationStatus=status,  # type: ignore[arg-type]
+                    notes=audit_notes,
                 ),
             ))
 
@@ -351,6 +376,31 @@ class MarketDataService:
         clean_symbol = symbol.strip().upper()
         supported = [m.symbol for m in self.get_supported_assets()]
         return clean_symbol in supported
+
+    def get_default_asset(self) -> Optional[str]:
+        """Default asset for the UI and for endpoints without an explicit symbol.
+
+        ``DEFAULT_ASSET`` is honoured only when it is genuinely supported.
+        Otherwise the first supported symbol with enough observations is used,
+        so the default is never an invented ticker.
+        """
+        assets = self.get_supported_assets()
+        if not assets:
+            return None
+
+        configured = os.environ.get("DEFAULT_ASSET", "").strip().upper()
+        if configured:
+            for asset in assets:
+                if asset.symbol == configured:
+                    return configured
+            logger.warning(
+                "DEFAULT_ASSET '%s' is not in the supported universe; falling back.",
+                configured,
+            )
+
+        usable = [a for a in assets if a.observationCount >= MIN_OBSERVATIONS]
+        candidates = usable or assets
+        return sorted(candidates, key=lambda a: a.symbol)[0].symbol
 
     # ------------------------------------------------------------------
     # Data access

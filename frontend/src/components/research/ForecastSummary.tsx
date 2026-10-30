@@ -42,7 +42,7 @@ export const ForecastSummary: React.FC<ForecastSummaryProps> = ({ data }) => {
                 border: '1px solid rgba(201, 161, 90, 0.3)'
               }}
             >
-              SIMULATED RESEARCH OUTPUT
+              SIMULATED / DEMO OUTPUT
             </span>
           )}
           <span
@@ -109,17 +109,19 @@ export const ForecastSummary: React.FC<ForecastSummaryProps> = ({ data }) => {
 
         {/* Model ID */}
         <div>
-          <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#8f9a92' }}>SELECTED MODEL</div>
+          <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#8f9a92' }}>SELECTED METHOD</div>
           <div style={{ fontSize: '13px', fontWeight: 600, color: '#f1eae1', fontFamily: 'var(--font-mono)' }}>
             {data.modelName}
           </div>
-          <div style={{ fontSize: '11px', color: '#8f9a92' }}>{data.modelId}</div>
+          <div style={{ fontSize: '11px', color: '#8f9a92' }}>
+            {data.modelId} · {data.methodKind}
+          </div>
         </div>
       </div>
 
       {/* Disclaimers */}
       <div style={{ borderTop: '1px solid #1c2b23', paddingTop: '8px', fontSize: '11px', color: '#8f9a92', fontStyle: 'italic' }}>
-        * Point forecast represents expected conditional path. No historical accuracy metrics (MAE/RMSE) are fabricated for forward unobserved periods.
+        * Point forecasts are conditional paths from the selected method. Accuracy metrics are only reported where genuinely observed prices exist after the origin (see the Models tab).
       </div>
     </div>
   );

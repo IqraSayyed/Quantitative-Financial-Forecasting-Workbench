@@ -68,8 +68,15 @@ def standardize_columns(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
     reraise=True,
 )
 def _download(ticker: str, start: str, end: str) -> pd.DataFrame:
-    """Download raw OHLCV data from yfinance (retried on network errors)."""
-    return yf.download(ticker, start=start, end=end, progress=False)
+    """Download raw OHLCV data from yfinance (retried on network errors).
+
+    ``auto_adjust=False`` is explicit: newer yfinance releases default it to
+    ``True``, which drops the ``Adj Close`` column and would silently remove
+    corporate-action-adjusted prices from the pipeline.
+    """
+    return yf.download(
+        ticker, start=start, end=end, progress=False, auto_adjust=False
+    )
 
 
 def fetch_single_ticker(ticker: str, start: str, end: str) -> pd.DataFrame:

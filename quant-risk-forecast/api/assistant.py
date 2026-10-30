@@ -20,11 +20,14 @@ def assistant_chat(req: AssistantChatRequest) -> AssistantChatResponse:
     """
     try:
         return assistant_service.generate_reply(req)
-    except Exception as exc:
-        logger.error(f"Assistant generation error: {exc}", exc_info=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Assistant generation error: %s", exc, exc_info=True)
         return AssistantChatResponse(
             success=False,
-            reply="The research assistant encountered an internal error. Quantitative calculations remain unaffected.",
+            reply=(
+                "The research assistant encountered an internal error. Quantitative "
+                "calculations remain unaffected."
+            ),
             isSimulated=True,
-            error=str(exc),
+            error="assistant_generation_failed",
         )

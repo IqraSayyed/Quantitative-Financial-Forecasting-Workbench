@@ -255,9 +255,8 @@ export const ExperimentConfig: React.FC<ExperimentConfigProps> = ({
         </div>
 
         {/* Model Selection */}
-        <div>
-          <label style={{ display: 'block', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#8f9a92', marginBottom: '6px' }}>
-            FORECAST MODEL ARCHITECTURE
+        <div>            <label style={{ display: 'block', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#8f9a92', marginBottom: '6px' }}>
+            FORECAST METHOD
           </label>
           <select
             value={selectedModel}
@@ -281,6 +280,7 @@ export const ExperimentConfig: React.FC<ExperimentConfigProps> = ({
                 disabled={m.status === 'not_available'}
               >
                 {m.name} — [{m.category}] ({m.status.toUpperCase()})
+                {m.availabilityNote ? ' · unavailable' : ''}
               </option>
             ))}
           </select>
@@ -302,7 +302,14 @@ export const ExperimentConfig: React.FC<ExperimentConfigProps> = ({
             alignItems: 'center'
           }}
         >
-          <span>{activeModelMeta.description}</span>
+          <span style={{ maxWidth: '70%' }}>
+            {activeModelMeta.description}
+            {activeModelMeta.status === 'not_available' && activeModelMeta.availabilityNote && (
+              <span style={{ display: 'block', color: '#c9a15a', marginTop: '2px' }}>
+                {activeModelMeta.availabilityNote}
+              </span>
+            )}
+          </span>
           <span
             style={{
               fontFamily: 'var(--font-mono)',

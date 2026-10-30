@@ -1,35 +1,31 @@
 import React, { useState } from 'react';
-import { apiClient, type AppDataMode } from '../../api/client';
-import type { HealthResponse } from '../../api/types';
+import { apiClient } from '../../api/client';
+import type { DataCoverage, HealthResponse } from '../../types';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  dataMode: AppDataMode;
-  onModeChange: (mode: AppDataMode) => void;
   backendHealth: HealthResponse | null;
   healthError: string | null;
+  dataCoverage: DataCoverage | null;
   onCheckHealth: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
-  dataMode,
-  onModeChange,
   backendHealth,
   healthError,
+  dataCoverage,
   onCheckHealth
 }) => {
   const [backendUrl, setBackendUrl] = useState(() => apiClient.getConfig().baseUrl);
-  const [latency, setLatency] = useState(() => apiClient.getConfig().simulatedLatencyMs);
   const [saveNotice, setSaveNotice] = useState(false);
 
   if (!isOpen) return null;
 
   const handleSave = () => {
     apiClient.setBaseUrl(backendUrl);
-    apiClient.setSimulatedLatency(latency);
     onCheckHealth();
     setSaveNotice(true);
     setTimeout(() => setSaveNotice(false), 2000);
@@ -78,54 +74,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Data Mode Selector */}
-        <div>
-          <label style={{ display: 'block', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#8f9a92', marginBottom: '8px' }}>
-            DATA ACQUISITION MODE
-          </label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <button
-              onClick={() => onModeChange('mock')}
-              style={{
-                padding: '12px',
-                borderRadius: '4px',
-                border: '1px solid',
-                borderColor: dataMode === 'mock' ? '#a31c1b' : '#26362e',
-                backgroundColor: dataMode === 'mock' ? 'rgba(163, 28, 27, 0.15)' : '#06110c',
-                color: '#f1eae1',
-                textAlign: 'left'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                <span style={{ fontWeight: 600, fontSize: '13px' }}>Deterministic Mock</span>
-                {dataMode === 'mock' && <span style={{ color: '#a31c1b', fontSize: '10px', fontFamily: 'var(--font-mono)' }}>ACTIVE</span>}
-              </div>
-              <div style={{ fontSize: '11px', color: '#8f9a92', lineHeight: '1.4' }}>
-                High-fidelity simulated time-series, HMM states, and LoRA paths running locally.
-              </div>
-            </button>
-
-            <button
-              onClick={() => onModeChange('live')}
-              style={{
-                padding: '12px',
-                borderRadius: '4px',
-                border: '1px solid',
-                borderColor: dataMode === 'live' ? '#66b895' : '#26362e',
-                backgroundColor: dataMode === 'live' ? 'rgba(102, 184, 149, 0.15)' : '#06110c',
-                color: '#f1eae1',
-                textAlign: 'left'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                <span style={{ fontWeight: 600, fontSize: '13px' }}>Live FastAPI Backend</span>
-                {dataMode === 'live' && <span style={{ color: '#66b895', fontSize: '10px', fontFamily: 'var(--font-mono)' }}>ACTIVE</span>}
-              </div>
-              <div style={{ fontSize: '11px', color: '#8f9a92', lineHeight: '1.4' }}>
-                Attempts HTTP requests to local Python ETL & TimesFM inference server.
-              </div>
-            </button>
-          </div>
+        {/* Data provenance: every value in this application comes from the backend */}
+        <div
+          style={{
+            padding: '12px',
+            backgroundColor: '#06110c',
+            border: '1px solid #1c2b23',
+            borderRadius: '4px',
+            fontSize: '11px',
+            color: '#a9bdb1',
+            lineHeight: 1.5
+          }}
+        >
+          All workspaces query the FastAPI backend for verified market data, TimesFM inference, HMM regimes
+          and Risk Engine metrics. There is no demo mode: an unavailable service is reported as unavailable
+          rather than replaced with synthetic values.
         </div>
 
         {/* Backend Connection */}
@@ -189,26 +152,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {healthError}
             </div>
           )}
-        </div>
 
-        {/* Simulated Latency Slider */}
-        {dataMode === 'mock' && (
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#8f9a92', marginBottom: '6px' }}>
-              <span>SIMULATED NETWORK LATENCY:</span>
-              <span style={{ color: '#f1eae1' }}>{latency} ms</span>
+          {backendHealth && (
+            <div style={{ marginTop: '10px', borderTop: '1px solid #1c2b23', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#8f9a92' }}>DATA SOURCE:</span>
+                <span style={{ color: '#f1eae1' }}>{backendHealth.dataSource}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#8f9a92' }}>TIMESFM WEIGHTS:</span>
+                <span style={{ color: backendHealth.timesfmModelLoaded ? '#66b895' : '#c9a15a' }}>
+                  {backendHealth.timesfmModelLoaded ? 'LOADED' : backendHealth.modelLoadingEnabled ? 'LAZY LOAD ENABLED' : 'NOT LOADED'}
+                </span>
+              </div>
+              {backendHealth.services.map((service) => (
+                <div key={service.name} style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
+                  <span style={{ color: '#8f9a92' }}>{service.name.toUpperCase()}:</span>
+                  <span
+                    title={service.detail}
+                    style={{
+                      color: service.status === 'ready' ? '#66b895' : service.status === 'degraded' ? '#c9a15a' : '#a31c1b',
+                      textAlign: 'right',
+                      maxWidth: '320px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {service.status.toUpperCase()}
+                  </span>
+                </div>
+              ))}
+              {dataCoverage && (
+                <div style={{ color: dataCoverage.isStale ? '#c9a15a' : '#8f9a92', marginTop: '4px' }}>
+                  {dataCoverage.isStale
+                    ? `Historical snapshot ending ${dataCoverage.asOf ?? 'unknown'}; not live prices.`
+                    : `Coverage as of ${dataCoverage.asOf ?? 'unknown'}.`}
+                </div>
+              )}
             </div>
-            <input
-              type="range"
-              min="0"
-              max="1500"
-              step="50"
-              value={latency}
-              onChange={(e) => setLatency(Number(e.target.value))}
-              style={{ width: '100%', accentColor: '#a31c1b' }}
-            />
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Footer */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #1c2b23', paddingTop: '16px' }}>

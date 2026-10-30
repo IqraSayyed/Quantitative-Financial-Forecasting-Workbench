@@ -2,45 +2,48 @@
 FastAPI REST Server for Quant Risk Forecast Platform.
 
 Connects:
-- Validated market data (Neon PostgreSQL / Local store)
-- TimesFM forecasting services & mathematical baselines
-- Independent Gaussian HMM regime detection
-- Module 7 Quantitative Risk Engine
-- Frontend API Client & Workbench
+- Validated market data (PostgreSQL / local Parquet snapshot)
+- TimesFM forecasting service and deterministic baselines
+- Independent Gaussian HMM regime analytics (descriptive, not a router)
+- Module 7 Risk Engine
 
 Run with:
     uvicorn api_server:app --host 0.0.0.0 --port 8000 --reload
+
+Startup only inspects configuration and artifacts. Neural weights are never
+loaded here: they are loaded lazily, once, on the first neural request and only
+when MODEL_LOADING_ENABLED=true.
 """
 
+import logging
 import os
 import sys
-import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.exceptions import RequestValidationError
 
 # Ensure project root is in sys.path
 _PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from api.health import router as health_router
-from api.forecast import router as forecast_router
 from api.analysis import router as analysis_router
+from api.assets import router as assets_router
 from api.assistant import router as assistant_router
+from api.errors import register_error_handlers
+from api.forecast import router as forecast_router
+from api.health import build_service_statuses, router as health_router
+from api.portfolio import router as portfolio_router
+from config.database import get_database_url
 from services.market_data_service import market_data_service
-from services.regime_service import regime_service
 from services.model_service import model_service
-from config.database import get_database_url, test_connection
+from services.portfolio_service import portfolio_service
 
-# Structured logging
 logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO"),
-    format="%(asctime)s | %(name)-24s | %(levelname)-7s | %(message)s",
+    format="%(asctime)s | %(name)-28s | %(levelname)-7s | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("quant_risk.server")
@@ -48,34 +51,45 @@ logger = logging.getLogger("quant_risk.server")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """
-    Lifespan context manager for FastAPI application.
-    Executes service discovery and health validation on startup.
-    Ensures clean resource release on shutdown.
-    """
+    """Log a truthful readiness summary; never block on model downloads."""
     logger.info("Initializing Quant Risk Forecast backend services...")
 
-    # 1. Market Data Universe Discovery
     try:
-        assets = market_data_service.get_supported_assets()
-        logger.info(f"Market Data Service initialized with {len(assets)} verified assets.")
-    except Exception as exc:
-        logger.error(f"Failed to initialize Market Data Service: {exc}")
+        coverage = market_data_service.get_data_coverage()
+        logger.info(
+            "Market data: source=%s assets=%s observations=%s asOf=%s stale=%s",
+            coverage.source,
+            coverage.assetCount,
+            coverage.observationCount,
+            coverage.asOf,
+            coverage.isStale,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Market data initialization failed: %s", exc)
 
-    # 2. Database Connectivity Diagnostic
     if get_database_url():
-        db_ok = test_connection()
-        logger.info(f"PostgreSQL Database connectivity: {'REACHABLE' if db_ok else 'UNREACHABLE'}")
+        logger.info("DATABASE_URL is configured; connectivity is reported per request.")
     else:
-        logger.info("DATABASE_URL not configured. Operating with verified local datasets.")
+        logger.info("DATABASE_URL not configured. Serving the verified local dataset.")
 
-    # 3. HMM Regime Engine Readiness
-    logger.info(f"HMM Regime Engine readiness: {'READY' if regime_service.is_ready else 'NOT LOADED'}")
+    for service in build_service_statuses():
+        log = logger.info if service.status == "ready" else logger.warning
+        log("Service %-12s %-12s %s", service.name, service.status, service.detail)
 
-    # 4. TimesFM Forecasting Engine Readiness
-    logger.info(f"TimesFM Base Engine readiness: {'READY' if model_service.is_timesfm_loaded else 'TEST DOUBLE / BASELINE MODE'}")
+    # Portfolio tables live in the application database. Seeding the predefined
+    # paper portfolio here means the app always opens with a usable portfolio; a
+    # failure is reported (and surfaced by /api/health) instead of being hidden.
+    try:
+        portfolio_id = portfolio_service.seed_default_portfolio()
+        logger.info("Default portfolio ready (id=%s).", portfolio_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Portfolio storage is unavailable: %s", exc)
 
-    logger.info("Backend service initialization complete.")
+    logger.info(
+        "Neural model loading: %s",
+        "enabled (lazy)" if model_service.model_loading_enabled else "disabled",
+    )
+    logger.info("Backend initialization complete; ready to serve requests.")
     yield
     logger.info("Shutting down backend services...")
 
@@ -84,24 +98,18 @@ def create_app() -> FastAPI:
     """FastAPI application factory."""
     application = FastAPI(
         title="Quant Risk Forecast API",
-        description="Regime-aware financial time-series forecasting and quantitative risk analytics backend.",
+        description=(
+            "Financial time-series forecasting, descriptive HMM regime analytics and "
+            "quantitative risk analytics backend."
+        ),
         version="1.0.0",
         lifespan=lifespan,
     )
 
-    # CORS configuration
-    # In development, support local frontend servers; configurable via CORS_ORIGINS
-    env_origins = os.environ.get("CORS_ORIGINS", "")
-    if env_origins:
-        allowed_origins = [orig.strip() for orig in env_origins.split(",") if orig.strip()]
-    else:
-        allowed_origins = [
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://localhost:8000",
-        ]
+    env_origins = os.environ.get(
+        "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    )
+    allowed_origins = [origin.strip() for origin in env_origins.split(",") if origin.strip()]
 
     application.add_middleware(
         CORSMiddleware,
@@ -111,32 +119,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # Global Exception Handlers
-    @application.exception_handler(RequestValidationError)
-    async def validation_exception_handler(request: Request, exc: RequestValidationError):
-        logger.warning(f"Request validation error on {request.url.path}: {exc}")
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content={
-                "success": False,
-                "error": "Validation error in request parameters.",
-                "details": exc.errors(),
-            },
-        )
+    register_error_handlers(application)
 
-    @application.exception_handler(Exception)
-    async def generic_exception_handler(request: Request, exc: Exception):
-        logger.error(f"Unhandled exception on {request.url.path}: {exc}", exc_info=True)
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "success": False,
-                "error": "An internal server error occurred while processing the request.",
-            },
-        )
-
-    # Register API routers
     application.include_router(health_router)
+    application.include_router(assets_router)
+    application.include_router(portfolio_router)
     application.include_router(forecast_router)
     application.include_router(analysis_router)
     application.include_router(assistant_router)

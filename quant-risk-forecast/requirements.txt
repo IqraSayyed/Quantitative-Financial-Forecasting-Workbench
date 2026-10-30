@@ -42,4 +42,6 @@ uvicorn>=0.28.0
 
 # ── Testing & Verification ───────────────────────────────────────
 pytest>=8.0.0
+# Used by FastAPI's TestClient and by scripts/e2e_workflow.py
+httpx>=0.27
 

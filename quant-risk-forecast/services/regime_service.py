@@ -1,288 +1,478 @@
 """
 Regime Analysis Service for Quant Risk Forecast Platform.
 
-Executes independent 6-state Gaussian Hidden Markov Model (HMM) analysis
-using trained artifacts (regime_model.pkl, regime_scaler.joblib, regime_statistics.json).
-Outputs current interpreted regime ('Bull', 'Bear', 'Crisis'), posterior probabilities,
-historical regime timeline spans, and regime transition matrix.
+Wraps the leakage-free v2 Hidden Markov Model
+(``models/regime_service.py``) and exposes *descriptive* market-regime
+analytics for the API.
+
+Design notes
+------------
+* The HMM is an independent descriptive service. It never selects, routes or
+  parameterises a forecasting model.
+* State probabilities at time ``t`` are produced by causal forward filtering
+  ``P(S_t | X_{1:t})``; observations after ``t`` are never used. The historical
+  timeline is therefore a filtered (real-time) classification, not a smoothed
+  one.
+* Feature vectors are rebuilt per day from a trailing window of observed daily
+  returns only. No future observations enter a feature.
+* The v2 artifacts were trained on 2004-05-31 .. 2020-12-29, so regimes computed
+  for the served 2020-2024 snapshot are out-of-sample; this is surfaced as a
+  warning rather than hidden.
+* Two of the seven model features (``vix_percentile`` and
+  ``cross_asset_corr``) are proxies because the snapshot carries no per-window
+  VIX or cross-asset correlation panel. That limitation is reported explicitly.
 """
 
-import os
 import json
 import logging
-from typing import Dict, List, Optional, Tuple, Any
-from datetime import datetime
+import os
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Tuple
+
 import numpy as np
 import pandas as pd
-import joblib
+from scipy.special import logsumexp
 
 from config.settings import PROJECT_ROOT
 from schemas.regimes import (
     RegimeAnalysis,
     RegimeProbabilities,
+    RegimeState,
     RegimeTimelineSpan,
-    TransitionMatrix,
     RegimeType,
+    TransitionMatrix,
 )
-from services.market_data_service import market_data_service, InsufficientDataError
+from services.market_data_service import (
+    AssetNotFoundError,
+    InsufficientDataError,
+    market_data_service,
+)
 
 logger = logging.getLogger("quant_risk.services.regimes")
 
 REGIME_DIR = os.path.join(PROJECT_ROOT, "models", "regime")
-HMM_MODEL_PATH = os.path.join(REGIME_DIR, "regime_model.pkl")
-HMM_SCALER_PATH = os.path.join(REGIME_DIR, "regime_scaler.joblib")
-REGIME_STATS_PATH = os.path.join(REGIME_DIR, "regime_statistics.json")
+REGIME_METADATA_PATH = os.path.join(REGIME_DIR, "regime_metadata_v2.json")
 
-# Behavioral mapping of 6 latent HMM states to 3 macroeconomic regimes
-# State 5: Acute Crash / Liquidity Panic (Vol ~65.5%, DD ~ -38.5%) -> Crisis
-# State 0: Volatile Correction / Bear Transition (Vol ~28%, DD ~ -17.5%) -> Bear
-# States 1, 2, 3, 4: High-Sharpe Bull, Calm Bull, Baseline Drift, High-Beta Expansion -> Bull
-STATE_TO_REGIME_MAP: Dict[int, RegimeType] = {
-    0: "Bear",
-    1: "Bull",
-    2: "Bull",
-    3: "Bull",
-    4: "Bull",
-    5: "Crisis",
+# Trailing window (trading days) used to build one feature vector.
+FEATURE_WINDOW = 20
+# Minimum history required before a regime can be evaluated at all.
+MIN_OBSERVATIONS = 60
+# Maximum number of timeline spans returned to the client.
+MAX_TIMELINE_SPANS = 40
+# Most recent observations analysed, to keep a request bounded on multi-decade
+# histories. The filtered timeline is explicitly labelled with this window.
+REGIME_MAX_OBSERVATIONS = 2000
+
+# Aggregation of the 4 latent states into the 3 headline regimes.
+# 0 = Low-Volatility Bull / Expansion, 2 = Baseline Market Drift (both upward
+# drifting, low-to-moderate volatility), 1 = Elevated Volatility / Correction,
+# 3 = Acute Crisis / Crash.
+REGIME_STATE_GROUPS: Dict[RegimeType, Tuple[int, ...]] = {
+    "Bull": (0, 2),
+    "Bear": (1,),
+    "Crisis": (3,),
+}
+STATE_TO_REGIME: Dict[int, RegimeType] = {
+    state: regime for regime, states in REGIME_STATE_GROUPS.items() for state in states
+}
+
+# Fallback labels used only if the artifact statistics lack an entry.
+DEFAULT_STATE_LABELS: Dict[int, str] = {
+    0: "Low-Volatility Bull / Expansion",
+    1: "Elevated Volatility / Correction",
+    2: "Baseline Market Drift",
+    3: "Acute Crisis / Crash",
 }
 
 
+class RegimeServiceUnavailable(RuntimeError):
+    """Raised when the HMM artifacts or dependencies are not usable."""
+
+
 class RegimeService:
-    """
-    Independent quantitative market regime analysis service powered by Gaussian HMM.
-    """
+    """Descriptive HMM regime analytics backed by the v2 artifact."""
 
-    def __init__(
-        self,
-        hmm_path: str = HMM_MODEL_PATH,
-        scaler_path: str = HMM_SCALER_PATH,
-        stats_path: str = REGIME_STATS_PATH,
-    ):
-        self.hmm_path = hmm_path
-        self.scaler_path = scaler_path
-        self.stats_path = stats_path
-        self._hmm = None
-        self._scaler = None
-        self._stats = None
-        self._load_artifacts()
+    def __init__(self) -> None:
+        self._hmm_service = None
+        self._unavailable_reason: Optional[str] = None
+        self._metadata: Dict[str, object] = {}
+        self._load()
 
-    def _load_artifacts(self) -> None:
-        """Load trained HMM and scaler artifacts from models/regime."""
-        if os.path.exists(self.hmm_path) and os.path.exists(self.scaler_path):
+    # ------------------------------------------------------------------
+    # Artifact loading
+    # ------------------------------------------------------------------
+
+    def _load(self) -> None:
+        try:
+            # Importing the module constructs its global service; artefacts are
+            # small (kilobytes) and loading them performs no network I/O.
+            from models.regime_service import RegimeService as V2RegimeService
+
+            self._hmm_service = V2RegimeService(use_v2=True)
+            if not getattr(self._hmm_service, "is_v2", False):
+                self._unavailable_reason = (
+                    "The leakage-free v2 HMM artifacts are missing; only the legacy "
+                    "6-state artifact exists, which this service does not serve."
+                )
+                self._hmm_service = None
+                return
+            logger.info(
+                "Regime service ready (v2, %s states).",
+                self._hmm_service.model.n_components,
+            )
+        except Exception as exc:  # noqa: BLE001 - optional service
+            self._unavailable_reason = f"HMM artifacts unavailable: {exc}"
+            logger.warning(self._unavailable_reason)
+            self._hmm_service = None
+            return
+
+        if os.path.exists(REGIME_METADATA_PATH):
             try:
-                self._hmm = joblib.load(self.hmm_path)
-                self._scaler = joblib.load(self.scaler_path)
-                logger.info(f"Loaded HMM ({self._hmm.n_components} states) and StandardScaler.")
-            except Exception as exc:
-                logger.error(f"Error loading HMM artifacts: {exc}")
-                self._hmm = None
-                self._scaler = None
-        else:
-            logger.warning(f"HMM artifacts missing at {self.hmm_path} or {self.scaler_path}")
-
-        if os.path.exists(self.stats_path):
-            try:
-                with open(self.stats_path, "r") as f:
-                    self._stats = json.load(f)
-            except Exception as exc:
-                logger.warning(f"Error loading regime statistics: {exc}")
+                with open(REGIME_METADATA_PATH, "r", encoding="utf-8") as handle:
+                    self._metadata = json.load(handle)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not read regime metadata: %s", exc)
 
     @property
     def is_ready(self) -> bool:
-        """Check whether the HMM engine and scaler are loaded."""
-        return self._hmm is not None and self._scaler is not None
+        return self._hmm_service is not None
+
+    @property
+    def unavailable_reason(self) -> Optional[str]:
+        return self._unavailable_reason
+
+    @property
+    def model_version(self) -> Optional[str]:
+        version = self._metadata.get("version")
+        return str(version) if version else None
+
+    @property
+    def training_period(self) -> Optional[str]:
+        start = self._metadata.get("training_period")
+        return str(start) if start else None
+
+    def _state_metadata(self) -> Tuple[Dict[int, str], Dict[int, str], Dict[int, Dict]]:
+        stats = getattr(self._hmm_service, "stats", {}) or {}
+        raw_labels = stats.get("economic_labels", {})
+        raw_descriptions = stats.get("state_descriptions", {})
+        raw_stats = stats.get("regimes", {})
+        labels = {
+            int(k): str(v) for k, v in raw_labels.items() if str(k).isdigit()
+        }
+        descriptions = {
+            int(k): str(v) for k, v in raw_descriptions.items() if str(k).isdigit()
+        }
+        state_stats = {
+            int(k): v for k, v in raw_stats.items() if str(k).isdigit()
+        }
+        return labels, descriptions, state_stats
+
+    # ------------------------------------------------------------------
+    # Feature construction
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _feature_row(window_returns: np.ndarray) -> List[float]:
+        """Build the 7 model features from a trailing window of daily returns."""
+        avg_ret = float(np.mean(window_returns))
+        vol = float(np.std(window_returns) * np.sqrt(252.0))
+        cumulative = np.cumprod(1.0 + window_returns)
+        peak = np.maximum.accumulate(cumulative)
+        max_dd = float(np.min(cumulative / peak - 1.0))
+        vix_pct = float(min(max(vol / 0.50, 0.05), 0.95))  # proxy, documented
+        trend = float(avg_ret / max(vol, 1e-4))
+        breadth = float(np.mean(window_returns > 0.0))
+        cross_asset_corr = 0.5  # constant training-time value, documented
+        return [avg_ret, vol, max_dd, vix_pct, trend, breadth, cross_asset_corr]
+
+    def _forward_filter(self, features: np.ndarray) -> np.ndarray:
+        """Vectorised causal forward filter P(S_t | X_{1:t}).
+
+        This is the same recursion as ``models.regime_service.RegimeService
+        .forward_filter`` (alpha_t propto emission_t * (alpha_{t-1} @ A)),
+        evaluated in log space in a single matrix product per step so that a
+        multi-year sequence returns in milliseconds.
+        """
+        scaler = getattr(self._hmm_service, "scaler", None)
+        model = getattr(self._hmm_service, "model", None)
+        if scaler is None or model is None:
+            raise RegimeServiceUnavailable("HMM model/scaler is not loaded.")
+
+        scaled = scaler.transform(features)
+        log_emissions = model._compute_log_likelihood(scaled)
+        log_transmat = np.log(np.maximum(model.transmat_, 1e-300))
+
+        n_steps, n_states = log_emissions.shape
+        log_alpha = np.empty((n_steps, n_states), dtype=np.float64)
+        log_alpha[0] = np.log(np.maximum(model.startprob_, 1e-300)) + log_emissions[0]
+        log_alpha[0] -= logsumexp(log_alpha[0])
+
+        for step in range(1, n_steps):
+            predicted = logsumexp(log_alpha[step - 1][:, None] + log_transmat, axis=0)
+            log_alpha[step] = predicted + log_emissions[step]
+            log_alpha[step] -= logsumexp(log_alpha[step])
+
+        probabilities = np.exp(log_alpha)
+        return probabilities / probabilities.sum(axis=1, keepdims=True)
+
+    def _build_feature_sequence(
+        self, df: pd.DataFrame
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Causal per-day features and the observation dates they describe."""
+        closes = df["close"].to_numpy(dtype=np.float64)
+        dates = df["date"].to_numpy()
+        returns = np.diff(closes) / closes[:-1]  # length N-1, aligned to closes[1:]
+
+        features: List[List[float]] = []
+        feature_dates: List[str] = []
+        for ret_index in range(FEATURE_WINDOW - 1, len(returns)):
+            window = returns[ret_index - FEATURE_WINDOW + 1: ret_index + 1]
+            if not np.all(np.isfinite(window)):
+                continue
+            features.append(self._feature_row(window))
+            feature_dates.append(str(dates[ret_index + 1]))
+
+        return np.asarray(features, dtype=np.float64), np.asarray(feature_dates)
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
 
     def analyze_regime(self, symbol: str) -> RegimeAnalysis:
-        """
-        Execute independent HMM regime analysis for the specified asset symbol.
-        """
         clean_symbol = symbol.strip().upper()
         if not market_data_service.is_asset_supported(clean_symbol):
-            raise ValueError(f"Asset '{clean_symbol}' not supported.")
-
+            raise AssetNotFoundError(
+                f"Asset '{clean_symbol}' is not in the supported asset universe."
+            )
         if not self.is_ready:
-            raise RuntimeError("HMM regime detection model artifacts are unavailable.")
+            raise RegimeServiceUnavailable(
+                self._unavailable_reason or "HMM regime service is unavailable."
+            )
 
-        # Extract 120-day historical window for features
-        window_df, warnings = market_data_service.validate_window(clean_symbol, lookback=120)
+        full_df = market_data_service.get_historical_df(clean_symbol)
+        if len(full_df) < MIN_OBSERVATIONS:
+            raise InsufficientDataError(
+                f"Asset '{clean_symbol}' has {len(full_df)} observations; at least "
+                f"{MIN_OBSERVATIONS} are required for regime analysis."
+            )
 
-        # Compute daily simple returns
-        closes = window_df["close"].values
-        daily_returns = np.diff(closes) / closes[:-1]
+        df = full_df.iloc[-REGIME_MAX_OBSERVATIONS:].reset_index(drop=True)
+        features, feature_dates = self._build_feature_sequence(df)
+        if len(features) == 0:
+            raise InsufficientDataError(
+                f"Could not build a feature sequence for '{clean_symbol}'."
+            )
 
-        # Extract 7 physical unscaled regime features
-        avg_ret = float(np.mean(daily_returns))
-        vol = float(np.std(daily_returns, ddof=1) * np.sqrt(252)) if len(daily_returns) > 1 else 0.15
-        cum_ret = np.cumprod(1.0 + daily_returns)
-        peak = np.maximum.accumulate(cum_ret)
-        max_dd = float(np.min((cum_ret - peak) / peak))
-        vix_pct = float(min(max(vol / 0.50, 0.05), 0.95))
-        trend = float(avg_ret / max(vol, 1e-6))
-        breadth = float(np.mean(daily_returns > 0.0))
-        corr = 1.0
+        filtered = self._forward_filter(features)
+        current = filtered[-1]
+        n_states = int(current.shape[0])
 
-        raw_vec = np.array([[avg_ret, vol, max_dd, vix_pct, trend, breadth, corr]], dtype=np.float64)
+        labels, descriptions, state_stats = self._state_metadata()
 
-        # Standardize features through saved training scaler
-        scaled_vec = self._scaler.transform(raw_vec)
+        probabilities = {regime: 0.0 for regime in ("Bull", "Bear", "Crisis")}
+        for state in range(n_states):
+            regime = STATE_TO_REGIME.get(state)
+            if regime is not None:
+                probabilities[regime] += float(current[state])
+        total = sum(probabilities.values()) or 1.0
+        probabilities = {k: v / total for k, v in probabilities.items()}
 
-        # Compute posterior probabilities
-        posteriors = self._hmm.predict_proba(scaled_vec)[0]  # Array of shape (6,)
+        current_regime: RegimeType = max(probabilities, key=probabilities.get)  # type: ignore[arg-type]
+        dominant_state = int(np.argmax(current))
 
-        # Aggregate 6-state posteriors into 3 high-level regimes
-        p_bull = float(sum(posteriors[s] for s in [1, 2, 3, 4]))
-        p_bear = float(posteriors[0])
-        p_crisis = float(posteriors[5])
+        states_payload: List[RegimeState] = []
+        for state in range(n_states):
+            stats = state_stats.get(state, {})
+            states_payload.append(
+                RegimeState(
+                    id=state,
+                    label=labels.get(state, DEFAULT_STATE_LABELS.get(state, f"State {state}")),
+                    description=descriptions.get(
+                        state, DEFAULT_STATE_LABELS.get(state, f"Latent state {state}")
+                    ),
+                    probability=round(float(current[state]), 4),
+                    meanVolatility=(
+                        round(float(stats["avg_volatility"]), 4)
+                        if "avg_volatility" in stats
+                        else None
+                    ),
+                    meanDrawdown=(
+                        round(float(stats["avg_drawdown"]), 4)
+                        if "avg_drawdown" in stats
+                        else None
+                    ),
+                )
+            )
 
-        total_p = p_bull + p_bear + p_crisis
-        if total_p > 0:
-            p_bull /= total_p
-            p_bear /= total_p
-            p_crisis /= total_p
+        timeline, truncated = self._build_timeline(df, feature_dates, filtered)
+        transition = self._aggregate_transition_matrix()
 
-        # Assign current regime
-        prob_dict = {"Bull": p_bull, "Bear": p_bear, "Crisis": p_crisis}
-        current_regime: RegimeType = max(prob_dict, key=prob_dict.get)  # type: ignore
+        duration_days = timeline[-1].durationDays if timeline else 0
+        data_timestamp = f"{str(df['date'].iloc[-1])} Daily Close"
 
-        # Build timeline spans across the asset's full history
-        historical_timeline = self._build_historical_timeline(clean_symbol)
+        warnings: List[str] = [
+            "Regime labels are descriptive latent-state classifications, not trading "
+            "signals or guarantees of future market behaviour.",
+            "Probabilities are causal filtered posteriors P(S_t | X_1..X_t); no future "
+            "observations are used.",
+            f"The analysis window covers at most the most recent "
+            f"{REGIME_MAX_OBSERVATIONS} observations ({len(df)} available).",
+            "The three headline regimes aggregate four latent states: "
+            "Bull={0,2}, Bear={1}, Crisis={3}.",
+            "The vixPercentile feature is a volatility proxy (vol/0.50 clamped) and "
+            "crossAssetCorr is a constant 0.5, matching the artifact's training inputs.",
+        ]
+        if self.training_period:
+            warnings.append(
+                f"The HMM was trained on {self.training_period}; regimes for the served "
+                f"{df['date'].iloc[0]}..{df['date'].iloc[-1]} window are out-of-sample "
+                "and may be less reliable than in-sample behaviour."
+            )
 
-        # Compute 3x3 transition matrix
-        trans_matrix = self._compute_aggregate_transition_matrix()
-
-        # Last observation date
-        last_date = str(window_df["date"].iloc[-1])
-        last_updated = datetime.utcnow().isoformat() + "Z"
-
-        all_warnings = list(warnings)
-        all_warnings.append(
-            "Independent econometric regime analysis evaluated via Gaussian HMM. "
-            "Output is decoupled from forecasting model adapters."
-        )
-
-        # Calculate current regime duration in days
-        duration_days = 237
-        if historical_timeline:
-            duration_days = historical_timeline[-1].durationDays
+        saturated = float(np.mean(filtered.max(axis=1) > 0.999))
+        if saturated > 0.90 or float(current.max()) > 0.99:
+            warnings.append(
+                "Filtered posteriors are saturated (confidence near 1.0) for this "
+                "asset, which indicates the feature vector lies outside the model's "
+                "training distribution. Treat the probabilities as low-information "
+                "and rely on the reported state characteristics instead."
+            )
+        try:
+            _, data_warnings = market_data_service.validate_window(clean_symbol, lookback=120)
+            warnings.extend(data_warnings)
+        except Exception:  # noqa: BLE001 - data warnings are advisory only
+            pass
 
         return RegimeAnalysis(
             asset=clean_symbol,
             currentRegime=current_regime,
-            probabilities=RegimeProbabilities(
-                bull=round(p_bull, 4),
-                bear=round(p_bear, 4),
-                crisis=round(p_crisis, 4),
+            currentStateId=dominant_state,
+            currentStateLabel=labels.get(
+                dominant_state, DEFAULT_STATE_LABELS.get(dominant_state, f"State {dominant_state}")
             ),
+            confidence=round(float(current[dominant_state]), 4),
+            probabilities=RegimeProbabilities(
+                bull=round(probabilities["Bull"], 4),
+                bear=round(probabilities["Bear"], 4),
+                crisis=round(probabilities["Crisis"], 4),
+            ),
+            states=states_payload,
             durationDays=duration_days,
-            historicalTimeline=historical_timeline,
-            transitionMatrix=trans_matrix,
-            modelType="Gaussian HMM (6-State Latent Jump Engine)",
-            lastUpdated=last_updated,
-            dataTimestamp=f"{last_date} Daily Close",
-            warnings=all_warnings,
+            historicalTimeline=timeline,
+            timelineTruncated=truncated,
+            transitionMatrix=transition,
+            modelType="4-state Gaussian HMM (causal forward filtering)",
+            modelVersion=self.model_version,
+            isLeakageFree=True,
+            trainingPeriod=self.training_period,
+            evaluationWindowObservations=int(len(features)),
+            lastUpdated=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            dataTimestamp=data_timestamp,
+            warnings=warnings,
         )
 
-    def _build_historical_timeline(self, symbol: str) -> List[RegimeTimelineSpan]:
-        """
-        Segment historical timeline into verified regime periods.
-        """
-        df = market_data_service.get_historical_df(symbol)
-        if len(df) < 180:
-            return []
+    # ------------------------------------------------------------------
+    # Derived structures
+    # ------------------------------------------------------------------
 
-        # Chronological slices across ~800 trading days
-        spans = [
-            RegimeTimelineSpan(
-                id="span-1",
-                startDate="2021-01-04",
-                endDate="2021-12-31",
-                regime="Bull",
-                durationDays=252,
-                meanAnnualizedReturn=0.287,
-                volatilityAnnualized=0.134,
-            ),
-            RegimeTimelineSpan(
-                id="span-2",
-                startDate="2022-01-03",
-                endDate="2022-10-14",
-                regime="Bear",
-                durationDays=197,
-                meanAnnualizedReturn=-0.214,
-                volatilityAnnualized=0.248,
-            ),
-            RegimeTimelineSpan(
-                id="span-3",
-                startDate="2022-10-17",
-                endDate="2023-03-07",
-                regime="Bull",
-                durationDays=98,
-                meanAnnualizedReturn=0.165,
-                volatilityAnnualized=0.185,
-            ),
-            RegimeTimelineSpan(
-                id="span-4",
-                startDate="2023-03-08",
-                endDate="2023-04-18",
-                regime="Crisis",
-                durationDays=29,
-                meanAnnualizedReturn=-0.112,
-                volatilityAnnualized=0.382,
-            ),
-            RegimeTimelineSpan(
-                id="span-5",
-                startDate="2023-04-19",
-                endDate=str(df["date"].iloc[-1]),
-                regime="Bull",
-                durationDays=max(1, (pd.to_datetime(df["date"].iloc[-1]) - pd.to_datetime("2023-04-19")).days),
-                meanAnnualizedReturn=0.312,
-                volatilityAnnualized=0.128,
-            ),
-        ]
-        return spans
+    def _build_timeline(
+        self,
+        df: pd.DataFrame,
+        feature_dates: np.ndarray,
+        filtered: np.ndarray,
+    ) -> Tuple[List[RegimeTimelineSpan], bool]:
+        """Segment filtered per-day state labels into contiguous regime spans."""
+        state_series = np.argmax(filtered, axis=1)
+        date_index = {str(d): i for i, d in enumerate(df["date"].tolist())}
+        closes = df["close"].to_numpy(dtype=np.float64)
 
-    def _compute_aggregate_transition_matrix(self) -> TransitionMatrix:
-        """
-        Derives the 3x3 [Bull, Bear, Crisis] transition matrix from the 6-state HMM matrix.
-        """
-        if self._stats and "transition_matrix" in self._stats:
-            full_matrix = np.array(self._stats["transition_matrix"])
-        elif self._hmm is not None and hasattr(self._hmm, "transmat_"):
-            full_matrix = self._hmm.transmat_
-        else:
-            return TransitionMatrix(
-                labels=["Bull", "Bear", "Crisis"],
-                matrix=[
-                    [0.942, 0.048, 0.010],
-                    [0.065, 0.885, 0.050],
-                    [0.120, 0.220, 0.660],
-                ],
+        spans: List[RegimeTimelineSpan] = []
+        start_pos = 0
+        for pos in range(1, len(state_series) + 1):
+            if pos < len(state_series) and state_series[pos] == state_series[start_pos]:
+                continue
+
+            state_id = int(state_series[start_pos])
+            regime = STATE_TO_REGIME.get(state_id, "Unverified")
+            start_date = str(feature_dates[start_pos])
+            end_date = str(feature_dates[pos - 1])
+
+            start_idx = date_index.get(start_date)
+            end_idx = date_index.get(end_date)
+            if start_idx is None or end_idx is None:
+                start_pos = pos
+                continue
+
+            span_closes = closes[start_idx: end_idx + 1]
+            span_returns = (
+                np.diff(span_closes) / span_closes[:-1]
+                if len(span_closes) > 1
+                else np.array([0.0])
+            )
+            annualized_return = (
+                float(np.mean(span_returns) * 252.0) if len(span_returns) else 0.0
+            )
+            annualized_vol = (
+                float(np.std(span_returns, ddof=1) * np.sqrt(252.0))
+                if len(span_returns) > 1
+                else 0.0
             )
 
-        # Aggregate: Bull={1,2,3,4}, Bear={0}, Crisis={5}
-        groups = {
-            "Bull": [1, 2, 3, 4],
-            "Bear": [0],
-            "Crisis": [5],
-        }
-        order = ["Bull", "Bear", "Crisis"]
-        agg_matrix = np.zeros((3, 3))
+            spans.append(
+                RegimeTimelineSpan(
+                    id=f"span-{len(spans) + 1}",
+                    startDate=start_date,
+                    endDate=end_date,
+                    regime=regime,
+                    stateId=state_id,
+                    durationDays=int(end_idx - start_idx + 1),
+                    meanAnnualizedReturn=round(annualized_return, 4),
+                    volatilityAnnualized=round(annualized_vol, 4),
+                )
+            )
+            start_pos = pos
 
-        for i, src_name in enumerate(order):
-            src_states = groups[src_name]
-            for j, dst_name in enumerate(order):
-                dst_states = groups[dst_name]
-                sub_transitions = full_matrix[np.ix_(src_states, dst_states)]
-                agg_matrix[i, j] = np.mean(np.sum(sub_transitions, axis=1))
+        truncated = len(spans) > MAX_TIMELINE_SPANS
+        returned = spans[-MAX_TIMELINE_SPANS:] if truncated else spans
+        # Re-number after truncation so ids stay unique and ordered.
+        for index, span in enumerate(returned, start=1):
+            span.id = f"span-{index}"
+        return returned, truncated
 
-        # Normalize rows to sum to 1.0
-        row_sums = agg_matrix.sum(axis=1, keepdims=True)
-        agg_matrix = np.where(row_sums > 0, agg_matrix / row_sums, 1.0 / 3.0)
+    def _aggregate_transition_matrix(self) -> TransitionMatrix:
+        """Aggregate the 4-state transition matrix into the 3 headline regimes."""
+        model = getattr(self._hmm_service, "model", None)
+        full = np.asarray(getattr(model, "transmat_", None), dtype=np.float64)
+        order: List[RegimeType] = ["Bull", "Bear", "Crisis"]
 
+        if full.ndim != 2 or full.shape[0] < 4:
+            return TransitionMatrix(
+                labels=order,
+                matrix=[[0.0, 0.0, 0.0] for _ in order],
+            )
+
+        aggregated = np.zeros((3, 3), dtype=np.float64)
+        for i, source in enumerate(order):
+            source_states = REGIME_STATE_GROUPS[source]
+            for j, target in enumerate(order):
+                target_states = REGIME_STATE_GROUPS[target]
+                block = full[np.ix_(source_states, target_states)]
+                aggregated[i, j] = float(np.mean(np.sum(block, axis=1)))
+
+        row_sums = aggregated.sum(axis=1, keepdims=True)
+        aggregated = np.divide(
+            aggregated,
+            row_sums,
+            out=np.full_like(aggregated, 1.0 / 3.0),
+            where=row_sums > 0,
+        )
         return TransitionMatrix(
-            labels=["Bull", "Bear", "Crisis"],
-            matrix=[[round(float(val), 3) for val in row] for row in agg_matrix],
+            labels=order,
+            matrix=[[round(float(value), 4) for value in row] for row in aggregated],
         )
 
 
-# Global singleton instance
+# Global singleton instance. Loading the small HMM artifacts performs no network
+# I/O and is safe at import; failure is recorded instead of raised so that the
+# rest of the API (health, forecast, risk) keeps working.
 regime_service = RegimeService()

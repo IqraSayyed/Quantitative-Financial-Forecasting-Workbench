@@ -1,38 +1,36 @@
 import React from 'react';
-import type { WorkspaceTab } from '../../types';
-import type { AppDataMode } from '../../api/client';
-import type { HealthResponse } from '../../api/types';
+import type { DataCoverage, HealthResponse, WorkspaceTab } from '../../types';
 
 interface TopNavbarProps {
   activeTab: WorkspaceTab;
   onTabChange: (tab: WorkspaceTab) => void;
   selectedAsset: string;
-  dataMode: AppDataMode;
   backendHealth: HealthResponse | null;
   healthError: string | null;
+  dataCoverage: DataCoverage | null;
   onOpenSettings: () => void;
-  onToggleAssistant: () => void;
-  isAssistantOpen: boolean;
 }
+
+const TABS: Array<{ id: WorkspaceTab; label: string }> = [
+  { id: 'portfolio', label: '1. Portfolio' },
+  { id: 'research', label: '2. Research' },
+  { id: 'models', label: '3. Models' },
+  { id: 'regimes-risk', label: '4. Regimes & Risk' },
+  { id: 'reports', label: '5. Reports' },
+];
 
 export const TopNavbar: React.FC<TopNavbarProps> = ({
   activeTab,
   onTabChange,
   selectedAsset,
-  dataMode,
   backendHealth,
   healthError,
-  onOpenSettings,
-  onToggleAssistant,
-  isAssistantOpen
+  dataCoverage,
+  onOpenSettings
 }) => {
-  const getTabLabel = (tab: WorkspaceTab) => {
-    switch (tab) {
-      case 'research': return '1. Research';
-      case 'models': return '2. Models';
-      case 'regimes-risk': return '3. Regimes & Risk';
-    }
-  };
+  const isOffline = !backendHealth;
+  const statusLabel = isOffline ? 'BACKEND OFFLINE' : 'BACKEND ONLINE';
+  const statusColor = isOffline ? '#a31c1b' : '#66b895';
 
   return (
     <header
@@ -82,7 +80,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                 color: '#8f9a92'
               }}
             >
-              TIMESFM + LORA WORKBENCH
+              FORECAST · REGIME · RISK WORKBENCH
             </span>
           </div>
         </div>
@@ -91,7 +89,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
 
         {/* Persistent Workspace Navigation Tabs */}
         <nav style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          {(['research', 'models', 'regimes-risk'] as const).map(tab => {
+          {TABS.map(({ id: tab, label }) => {
             const isActive = activeTab === tab;
             return (
               <button
@@ -111,7 +109,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   transition: 'all 0.15s ease'
                 }}
               >
-                {getTabLabel(tab)}
+                {label}
               </button>
             );
           })}
@@ -120,7 +118,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
 
       {/* Right Toolbar Metadata & Actions */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-        {/* Selected Asset Pill */}
+        {/* Selected Asset Pill (Research/Models/Regimes context) */}
         <div
           style={{
             display: 'flex',
@@ -139,28 +137,27 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
           <strong style={{ color: '#f1eae1' }}>{selectedAsset}</strong>
         </div>
 
-        {/* Data Mode Indicator */}
-        <div
-          onClick={onOpenSettings}
-          title="Click to toggle Data Mode in Settings"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '5px',
-            padding: '3px 8px',
-            borderRadius: '2px',
-            backgroundColor: dataMode === 'live' ? 'rgba(102, 184, 149, 0.15)' : 'rgba(201, 161, 90, 0.15)',
-            border: `1px solid ${dataMode === 'live' ? 'rgba(102, 184, 149, 0.35)' : 'rgba(201, 161, 90, 0.35)'}`,
-            color: dataMode === 'live' ? '#66b895' : '#c9a15a',
-            fontFamily: 'var(--font-mono)',
-            fontSize: '10px',
-            fontWeight: 600,
-            cursor: 'pointer'
-          }}
-        >
-          <span>MODE:</span>
-          <span>{dataMode.toUpperCase()}</span>
-        </div>
+        {/* Data Provenance */}
+        {dataCoverage && (
+          <div
+            title={`${dataCoverage.observationCount.toLocaleString()} observations from ${dataCoverage.source}`}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '3px 8px',
+              borderRadius: '2px',
+              backgroundColor: '#0a1711',
+              border: '1px solid #26362e',
+              color: dataCoverage.isStale ? '#c9a15a' : '#a9bdb1',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '10px'
+            }}
+          >
+            <span>DATA:</span>
+            <span>{dataCoverage.isStale ? `SNAPSHOT ${dataCoverage.asOf ?? ''}` : 'CURRENT'}</span>
+          </div>
+        )}
 
         {/* Backend Connection Health Badge */}
         <div
@@ -172,7 +169,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             gap: '6px',
             fontSize: '11px',
             fontFamily: 'var(--font-mono)',
-            color: backendHealth?.status === 'ok' ? '#66b895' : '#a31c1b',
+            color: statusColor,
             cursor: 'pointer'
           }}
         >
@@ -181,38 +178,12 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
               width: '6px',
               height: '6px',
               borderRadius: '50%',
-              backgroundColor: backendHealth?.status === 'ok' ? '#66b895' : '#a31c1b',
-              boxShadow: backendHealth?.status === 'ok' ? '0 0 6px #66b895' : '0 0 6px #a31c1b'
+              backgroundColor: statusColor,
+              boxShadow: `0 0 6px ${statusColor}`
             }}
           />
-          <span style={{ fontSize: '10px' }}>
-            {backendHealth?.status === 'ok'
-              ? (dataMode === 'mock' ? 'MOCK ENGINE' : 'BACKEND ONLINE')
-              : 'OFFLINE (MOCK ACTIVE)'}
-          </span>
+          <span style={{ fontSize: '10px', color: statusColor }}>{statusLabel}</span>
         </div>
-
-        {/* Assistant Drawer Trigger */}
-        <button
-          onClick={onToggleAssistant}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '5px 10px',
-            backgroundColor: isAssistantOpen ? 'rgba(163, 28, 27, 0.25)' : '#0a1711',
-            border: '1px solid',
-            borderColor: isAssistantOpen ? '#a31c1b' : '#26362e',
-            color: isAssistantOpen ? '#f1eae1' : '#a9bdb1',
-            borderRadius: '3px',
-            fontSize: '11px',
-            fontFamily: 'var(--font-mono)',
-            cursor: 'pointer'
-          }}
-        >
-          <span>◈</span>
-          <span>COPILOT</span>
-        </button>
 
         {/* Settings Button */}
         <button

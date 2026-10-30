@@ -1,48 +1,91 @@
 import type {
+  AssetsResponse,
+  AssistantChatRequest,
+  AssistantChatResponse,
   CapabilitiesResponse,
+  DeletePortfolioResponse,
   ForecastRequest,
-  ForecastResponse,
+  ForecastResult,
   HealthResponse,
   MultiModelCompareRequest,
-  MultiModelCompareResponse,
-  RegimeAnalysisResponse,
-  RiskAnalysisResponse,
-  AssistantChatRequest,
-  AssistantChatResponse
-} from './types';
-import {
-  SUPPORTED_ASSETS,
-  SUPPORTED_MODELS,
-  generateForecastResult,
-  generateMultiModelComparison,
-  generateRegimeAnalysis,
-  generateRiskAnalysis,
-  generateAssistantReply
-} from './mockData';
+  MultiModelComparisonResult,
+  PortfolioAnalyticsResponse,
+  PortfolioCreateRequest,
+  PortfolioListResponse,
+  PortfolioResponse,
+  PortfolioRiskResponse,
+  PortfolioUpdateRequest,
+  ReadinessResponse,
+  RegimeAnalysis,
+  ReportResponse,
+  RiskAnalysis,
+} from '../types';
 
-export type AppDataMode = 'mock' | 'live';
+// The client talks to the FastAPI backend and nothing else. There is no mock
+// mode: when the backend or a model is unavailable, the resulting error is
+// surfaced to the UI. Synthetic fixtures live in test files only.
 
 export interface ApiClientConfig {
   baseUrl: string;
-  mode: AppDataMode;
-  simulatedLatencyMs: number;
+  timeoutMs: number;
+}
+
+/** Error raised for every failed request; safe to display in the UI. */
+export class ApiClientError extends Error {
+  readonly code: string;
+  readonly status: number | null;
+  readonly details?: unknown;
+
+  constructor(message: string, code = 'request_failed', status: number | null = null, details?: unknown) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+// `import.meta.env` is provided by Vite; guard so the module can also be
+// imported by the Vitest runner without a bundler transform.
+const ENV: Record<string, string | undefined> =
+  (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
+
+const DEFAULT_BASE_URL = ENV.VITE_API_BASE_URL?.trim() || 'http://localhost:8000';
+const DEFAULT_TIMEOUT_MS = Number(ENV.VITE_API_TIMEOUT_MS ?? 20000);
+
+const BASE_URL_STORAGE_KEY = 'quant_backend_url';
+
+function readStorage(key: string): string | null {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    globalThis.localStorage?.setItem(key, value);
+  } catch {
+    // Storage can be unavailable (private mode); configuration still applies
+    // to the in-memory client instance.
+  }
+}
+
+function stripTrailingSlash(value: string): string {
+  return value.replace(/\/+$/, '');
 }
 
 class ApiClient {
   private config: ApiClientConfig = {
-    baseUrl: 'http://localhost:8000',
-    mode: 'mock',
-    simulatedLatencyMs: 250
+    baseUrl: DEFAULT_BASE_URL,
+    timeoutMs: Number.isFinite(DEFAULT_TIMEOUT_MS) ? DEFAULT_TIMEOUT_MS : 20000,
   };
 
   constructor() {
-    const savedMode = localStorage.getItem('quant_data_mode') as AppDataMode | null;
-    const savedBaseUrl = localStorage.getItem('quant_backend_url');
-    if (savedMode === 'live' || savedMode === 'mock') {
-      this.config.mode = savedMode;
-    }
+    const savedBaseUrl = readStorage(BASE_URL_STORAGE_KEY);
     if (savedBaseUrl) {
-      this.config.baseUrl = savedBaseUrl;
+      this.config.baseUrl = stripTrailingSlash(savedBaseUrl);
     }
   }
 
@@ -50,262 +93,261 @@ class ApiClient {
     return { ...this.config };
   }
 
-  public setMode(mode: AppDataMode) {
-    this.config.mode = mode;
-    localStorage.setItem('quant_data_mode', mode);
+  public setBaseUrl(url: string): void {
+    this.config.baseUrl = stripTrailingSlash(url.trim());
+    writeStorage(BASE_URL_STORAGE_KEY, this.config.baseUrl);
   }
 
-  public setBaseUrl(url: string) {
-    this.config.baseUrl = url.replace(/\/+$/, '');
-    localStorage.setItem('quant_backend_url', this.config.baseUrl);
+  public setTimeoutMs(timeoutMs: number): void {
+    this.config.timeoutMs = Math.max(100, timeoutMs);
   }
 
-  public setSimulatedLatency(ms: number) {
-    this.config.simulatedLatencyMs = ms;
+  public getBaseUrlSource(): 'env' | 'localStorage' {
+    return readStorage(BASE_URL_STORAGE_KEY) ? 'localStorage' : 'env';
   }
 
-  private async delay(): Promise<void> {
-    if (this.config.simulatedLatencyMs > 0) {
-      await new Promise(resolve => setTimeout(resolve, this.config.simulatedLatencyMs));
-    }
-  }
+  // -------------------------------------------------------------------
+  // Transport
+  // -------------------------------------------------------------------
 
-  /**
-   * Health Check: Actual verification of backend connectivity
-   */
-  public async checkHealth(): Promise<HealthResponse> {
-    if (this.config.mode === 'mock') {
-      await this.delay();
-      return {
-        status: 'ok',
-        version: '1.0.0-mock',
-        backend: 'Deterministic In-Browser Research Engine',
-        databaseConnected: false,
-        timesfmModelLoaded: false,
-        availableAdapters: ['general', 'bull', 'bear', 'crisis', 'moe_router'],
-        serverTime: new Date().toISOString()
-      };
-    }
+  private async request<T>(path: string, init: RequestInit = {}, externalSignal?: AbortSignal): Promise<T> {
+    const controller = new AbortController();
+    const timeout = globalThis.setTimeout(() => controller.abort(), this.config.timeoutMs);
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal?.aborted) controller.abort();
+    externalSignal?.addEventListener('abort', onExternalAbort);
 
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(`${this.config.baseUrl}/api/health`, {
-        signal: controller.signal
+      const response = await fetch(`${this.config.baseUrl}${path}`, {
+        ...init,
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(init.headers ?? {}),
+        },
       });
-      clearTimeout(timeoutId);
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      const raw = await response.text();
+      let parsed: unknown = null;
+      if (raw) {
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          throw new ApiClientError(
+            'The backend returned a response that is not valid JSON.',
+            'invalid_json',
+            response.status,
+          );
+        }
       }
-      return await res.json();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Connection failed';
-      throw new Error(`Backend connection error: ${msg}. Is the FastAPI server running at ${this.config.baseUrl}?`);
-    }
-  }
 
-  /**
-   * GET /api/forecast/capabilities
-   */
-  public async getCapabilities(): Promise<CapabilitiesResponse> {
-    if (this.config.mode === 'mock') {
-      await this.delay();
-      return {
-        models: SUPPORTED_MODELS,
-        supportedAssets: SUPPORTED_ASSETS,
-        defaultAsset: 'SPY',
-        maxHorizonDays: 90,
-        environment: 'mock'
-      };
-    }
-
-    try {
-      const res = await fetch(`${this.config.baseUrl}/api/forecast/capabilities`);
-      if (!res.ok) throw new Error(`Capabilities request failed: ${res.statusText}`);
-      return await res.json();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      throw new Error(`Failed to fetch model capabilities from live backend: ${msg}`);
-    }
-  }
-
-  /**
-   * POST /api/forecast
-   */
-  public async runForecast(req: ForecastRequest): Promise<ForecastResponse> {
-    if (this.config.mode === 'mock') {
-      await this.delay();
-      try {
-        const result = generateForecastResult(
-          req.asset,
-          req.modelId,
-          req.horizonDays,
-          req.historicalStart,
-          req.historicalEnd
+      if (!response.ok) {
+        const envelope = parsed as { error?: { code?: string; message?: string; details?: unknown } } | null;
+        throw new ApiClientError(
+          envelope?.error?.message || `Request failed with HTTP ${response.status}.`,
+          envelope?.error?.code || `http_${response.status}`,
+          response.status,
+          envelope?.error?.details,
         );
-        return { success: true, data: result };
-      } catch (err: unknown) {
-        return {
-          success: false,
-          error: err instanceof Error ? err.message : 'Mock forecast calculation failed'
-        };
       }
-    }
 
-    try {
-      const res = await fetch(`${this.config.baseUrl}/api/forecast`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req)
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+      if (parsed === null) {
+        throw new ApiClientError('The backend returned an empty response.', 'empty_response', response.status);
       }
-      return await res.json();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Forecast request failed';
-      // In live mode, NEVER silently switch to mock data!
-      return {
-        success: false,
-        error: `Live forecast execution error: ${msg}`
-      };
-    }
-  }
-
-  /**
-   * POST /api/forecast/compare
-   */
-  public async compareModels(req: MultiModelCompareRequest): Promise<MultiModelCompareResponse> {
-    if (this.config.mode === 'mock') {
-      await this.delay();
-      try {
-        const data = generateMultiModelComparison(
-          req.asset,
-          req.modelIds,
-          req.horizonDays,
-          req.historicalStart,
-          req.historicalEnd
+      return parsed as T;
+    } catch (error) {
+      if (error instanceof ApiClientError) throw error;
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        if (externalSignal?.aborted) {
+          throw new ApiClientError('Request cancelled.', 'aborted', null);
+        }
+        throw new ApiClientError(
+          `The backend did not respond within ${this.config.timeoutMs} ms.`,
+          'timeout',
+          null,
         );
-        return { success: true, data };
-      } catch (err: unknown) {
-        return {
-          success: false,
-          error: err instanceof Error ? err.message : 'Comparison calculation failed'
-        };
       }
-    }
-
-    try {
-      const res = await fetch(`${this.config.baseUrl}/api/forecast/compare`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req)
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
-      }
-      return await res.json();
-    } catch (err: unknown) {
-      return {
-        success: false,
-        error: `Live comparison failed: ${err instanceof Error ? err.message : 'Error'}`
-      };
+      throw new ApiClientError(
+        `Cannot reach the backend at ${this.config.baseUrl}. Is the FastAPI server running?`,
+        'network_error',
+        null,
+      );
+    } finally {
+      globalThis.clearTimeout(timeout);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
     }
   }
 
-  /**
-   * GET /api/analysis/regimes?asset={asset}
-   */
-  public async getRegimeAnalysis(asset: string): Promise<RegimeAnalysisResponse> {
-    if (this.config.mode === 'mock') {
-      await this.delay();
-      try {
-        const data = generateRegimeAnalysis(asset);
-        return { success: true, data };
-      } catch (err: unknown) {
-        return {
-          success: false,
-          error: err instanceof Error ? err.message : 'Regime analysis failed'
-        };
-      }
+  /** Unwraps the `{success, data}` envelope every domain endpoint returns. */
+  private unwrap<T>(response: { success?: boolean; data?: T | null; error?: string }, fallback: string): T {
+    if (!response.success || !response.data) {
+      throw new ApiClientError(response.error || fallback, 'empty_result', 200);
     }
-
-    try {
-      const res = await fetch(`${this.config.baseUrl}/api/analysis/regimes?asset=${encodeURIComponent(asset)}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-      return await res.json();
-    } catch (err: unknown) {
-      return {
-        success: false,
-        error: `Failed to load regime analysis from live backend: ${err instanceof Error ? err.message : 'Error'}`
-      };
-    }
+    return response.data;
   }
 
-  /**
-   * GET /api/analysis/risk?asset={asset}
-   */
-  public async getRiskAnalysis(asset: string): Promise<RiskAnalysisResponse> {
-    if (this.config.mode === 'mock') {
-      await this.delay();
-      try {
-        const data = generateRiskAnalysis(asset);
-        return { success: true, data };
-      } catch (err: unknown) {
-        return {
-          success: false,
-          error: err instanceof Error ? err.message : 'Risk analysis failed'
-        };
-      }
-    }
+  // -------------------------------------------------------------------
+  // System
+  // -------------------------------------------------------------------
 
-    try {
-      const res = await fetch(`${this.config.baseUrl}/api/analysis/risk?asset=${encodeURIComponent(asset)}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-      return await res.json();
-    } catch (err: unknown) {
-      return {
-        success: false,
-        error: `Failed to load risk analysis from live backend: ${err instanceof Error ? err.message : 'Error'}`
-      };
-    }
+  public async getHealth(signal?: AbortSignal): Promise<HealthResponse> {
+    return this.request<HealthResponse>('/api/health', {}, signal);
   }
 
-  /**
-   * POST /api/assistant/chat
-   */
-  public async sendAssistantMessage(req: AssistantChatRequest): Promise<AssistantChatResponse> {
-    if (this.config.mode === 'mock') {
-      await this.delay();
-      const res = generateAssistantReply(req.message, req.context);
-      return {
-        success: true,
-        reply: res.reply,
-        suggestions: res.suggestions,
-        isSimulated: true
-      };
-    }
+  public async getReadiness(signal?: AbortSignal): Promise<ReadinessResponse> {
+    return this.request<ReadinessResponse>('/api/readiness', {}, signal);
+  }
 
-    try {
-      const res = await fetch(`${this.config.baseUrl}/api/assistant/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req)
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-      return await res.json();
-    } catch (err: unknown) {
-      return {
-        success: false,
-        reply: '',
-        isSimulated: false,
-        error: `Assistant live request failed: ${err instanceof Error ? err.message : 'Unknown error'}`
-      };
-    }
+  public async getAssets(signal?: AbortSignal): Promise<AssetsResponse> {
+    return this.request<AssetsResponse>('/api/assets', {}, signal);
+  }
+
+  public async getCapabilities(signal?: AbortSignal): Promise<CapabilitiesResponse> {
+    return this.request<CapabilitiesResponse>('/api/forecast/capabilities', {}, signal);
+  }
+
+  // -------------------------------------------------------------------
+  // Portfolio
+  // -------------------------------------------------------------------
+
+  public async listPortfolios(signal?: AbortSignal): Promise<PortfolioListResponse> {
+    return this.request<PortfolioListResponse>('/api/portfolios', {}, signal);
+  }
+
+  public async createPortfolio(
+    req: PortfolioCreateRequest,
+    signal?: AbortSignal,
+  ): Promise<PortfolioResponse> {
+    return this.request<PortfolioResponse>(
+      '/api/portfolios',
+      { method: 'POST', body: JSON.stringify(req) },
+      signal,
+    );
+  }
+
+  public async updatePortfolio(
+    portfolioId: number,
+    req: PortfolioUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<PortfolioResponse> {
+    return this.request<PortfolioResponse>(
+      `/api/portfolios/${portfolioId}`,
+      { method: 'PATCH', body: JSON.stringify(req) },
+      signal,
+    );
+  }
+
+  public async deletePortfolio(
+    portfolioId: number,
+    signal?: AbortSignal,
+  ): Promise<DeletePortfolioResponse> {
+    return this.request<DeletePortfolioResponse>(
+      `/api/portfolios/${portfolioId}`,
+      { method: 'DELETE' },
+      signal,
+    );
+  }
+
+  public async getPortfolioAnalytics(
+    portfolioId: number,
+    signal?: AbortSignal,
+  ): Promise<PortfolioAnalyticsResponse> {
+    return this.request<PortfolioAnalyticsResponse>(
+      `/api/portfolios/${portfolioId}/analytics`,
+      {},
+      signal,
+    );
+  }
+
+  public async getPortfolioRisk(
+    portfolioId: number,
+    signal?: AbortSignal,
+  ): Promise<PortfolioRiskResponse> {
+    return this.request<PortfolioRiskResponse>(`/api/portfolios/${portfolioId}/risk`, {}, signal);
+  }
+
+  // -------------------------------------------------------------------
+  // Research
+  // -------------------------------------------------------------------
+
+  public async runForecast(req: ForecastRequest, signal?: AbortSignal): Promise<ForecastResult> {
+    const response = await this.request<{ success: boolean; data?: ForecastResult; error?: string }>(
+      '/api/forecast',
+      { method: 'POST', body: JSON.stringify(req) },
+      signal,
+    );
+    return this.unwrap<ForecastResult>(response, 'Forecast execution failed.');
+  }
+
+  public async compareModels(
+    req: MultiModelCompareRequest,
+    signal?: AbortSignal,
+  ): Promise<MultiModelComparisonResult> {
+    const response = await this.request<{
+      success: boolean;
+      data?: MultiModelComparisonResult;
+      error?: string;
+    }>('/api/forecast/compare', { method: 'POST', body: JSON.stringify(req) }, signal);
+    return this.unwrap<MultiModelComparisonResult>(response, 'Model comparison failed.');
+  }
+
+  public async getRegimeAnalysis(asset: string, signal?: AbortSignal): Promise<RegimeAnalysis> {
+    const response = await this.request<{ success: boolean; data?: RegimeAnalysis; error?: string }>(
+      `/api/analysis/regimes?asset=${encodeURIComponent(asset)}`,
+      {},
+      signal,
+    );
+    return this.unwrap<RegimeAnalysis>(response, 'Regime analysis failed.');
+  }
+
+  public async getRiskAnalysis(asset: string, signal?: AbortSignal): Promise<RiskAnalysis> {
+    const response = await this.request<{ success: boolean; data?: RiskAnalysis; error?: string }>(
+      `/api/analysis/risk?asset=${encodeURIComponent(asset)}`,
+      {},
+      signal,
+    );
+    return this.unwrap<RiskAnalysis>(response, 'Risk analysis failed.');
+  }
+
+  // -------------------------------------------------------------------
+  // Reports
+  // -------------------------------------------------------------------
+
+  public async getReport(
+    portfolioId: number,
+    horizonDays = 30,
+    signal?: AbortSignal,
+  ): Promise<ReportResponse> {
+    return this.request<ReportResponse>(
+      `/api/reports/${portfolioId}?horizonDays=${encodeURIComponent(horizonDays)}`,
+      {},
+      signal,
+    );
+  }
+
+  // -------------------------------------------------------------------
+  // Assistant (retained internal endpoint; not a workspace)
+  // -------------------------------------------------------------------
+
+  public async sendAssistantMessage(
+    req: AssistantChatRequest,
+    signal?: AbortSignal,
+  ): Promise<AssistantChatResponse> {
+    return this.request<AssistantChatResponse>(
+      '/api/assistant/chat',
+      { method: 'POST', body: JSON.stringify(req) },
+      signal,
+    );
   }
 }
 
 export const apiClient = new ApiClient();
+
+/** Human-readable helper used by every panel's error state. */
+export function describeError(error: unknown): string {
+  if (error instanceof ApiClientError) return error.message;
+  if (error instanceof Error) return error.message;
+  return 'Unexpected error.';
+}

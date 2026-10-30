@@ -29,9 +29,16 @@ export const AssetInfoCard: React.FC<AssetInfoCardProps> = ({ asset }) => {
             fontSize: '10px',
             padding: '2px 6px',
             borderRadius: '2px',
-            backgroundColor: 'rgba(102, 184, 149, 0.15)',
-            color: '#66b895',
-            border: '1px solid rgba(102, 184, 149, 0.3)'
+            backgroundColor:
+              asset.dataQualityAudit.verificationStatus === 'VERIFIED'
+                ? 'rgba(102, 184, 149, 0.15)'
+                : 'rgba(201, 161, 90, 0.15)',
+            color: asset.dataQualityAudit.verificationStatus === 'VERIFIED' ? '#66b895' : '#c9a15a',
+            border: `1px solid ${
+              asset.dataQualityAudit.verificationStatus === 'VERIFIED'
+                ? 'rgba(102, 184, 149, 0.3)'
+                : 'rgba(201, 161, 90, 0.3)'
+            }`
           }}
         >
           {asset.dataQualityAudit.verificationStatus}
@@ -75,7 +82,7 @@ export const AssetInfoCard: React.FC<AssetInfoCardProps> = ({ asset }) => {
         </div>
       </div>
 
-      {/* Audit Checklist */}
+      {/* Audit Checklist — only claims the backend actually reports */}
       <div
         style={{
           borderTop: '1px solid #1c2b23',
@@ -88,13 +95,26 @@ export const AssetInfoCard: React.FC<AssetInfoCardProps> = ({ asset }) => {
           fontFamily: 'var(--font-mono)'
         }}
       >
-        <span style={{ color: '#66b895' }}>✓ Split Adjusted</span>
-        <span style={{ color: asset.dataQualityAudit.dividendAdjusted ? '#66b895' : '#c9a15a' }}>
-          {asset.dataQualityAudit.dividendAdjusted ? '✓ Dividend Reinvested' : '○ Price Return Only'}
+        <span style={{ color: asset.dataQualityAudit.splitAdjusted ? '#66b895' : '#c9a15a' }}>
+          {asset.dataQualityAudit.splitAdjusted ? '✓ Adjusted prices available' : '○ Raw close only'}
         </span>
-        <span style={{ color: '#66b895' }}>✓ Zero Missing Bars</span>
-        <span style={{ color: '#a9bdb1' }}>Exchange: NYSE Arca / Consolidated</span>
+        <span style={{ color: asset.dataQualityAudit.dividendAdjusted ? '#66b895' : '#c9a15a' }}>
+          {asset.dataQualityAudit.dividendAdjusted ? '✓ Dividend-adjusted series present' : '○ Price return only'}
+        </span>
+        <span style={{ color: asset.dataQualityAudit.missingBars === 0 ? '#66b895' : '#c9a15a' }}>
+          {asset.dataQualityAudit.missingBars === 0
+            ? '✓ No missing closes'
+            : `${asset.dataQualityAudit.missingBars} missing closes`}
+        </span>
       </div>
+
+      {asset.dataQualityAudit.notes && asset.dataQualityAudit.notes.length > 0 && (
+        <ul style={{ paddingLeft: '16px', margin: 0, fontSize: '10px', color: '#8f9a92', lineHeight: 1.5 }}>
+          {asset.dataQualityAudit.notes.map((note, index) => (
+            <li key={index}>{note}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 };

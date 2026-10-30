@@ -13,6 +13,9 @@ pip-delete-this-directory.txt
 # Environment variables
 .env
 
+# Local smoke-test databases
+*.db
+
 # Tools and internal caches
 .freebuff/
 

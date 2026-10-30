@@ -64,9 +64,9 @@ export const TechnicalDetails: React.FC<TechnicalDetailsProps> = ({ data }) => {
             </div>
 
             <div>
-              <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#8f9a92' }}>BASE MODEL & ADAPTER</div>
+              <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#8f9a92' }}>METHOD</div>
               <div style={{ fontSize: '12px', color: '#f1eae1', fontFamily: 'var(--font-mono)' }}>
-                {data.modelName} ({data.modelId})
+                {data.modelName} ({data.modelId} · {data.methodKind})
               </div>
             </div>
 
@@ -80,7 +80,7 @@ export const TechnicalDetails: React.FC<TechnicalDetailsProps> = ({ data }) => {
             <div>
               <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#8f9a92' }}>DETECTED REGIME AT T₀</div>
               <div style={{ fontSize: '12px', color: '#f1eae1', fontFamily: 'var(--font-mono)' }}>
-                {data.regimeAtOrigin || 'Unverified'}
+                {data.regimeAtOrigin || 'Unverified (not computed for this origin)'}
               </div>
             </div>
 

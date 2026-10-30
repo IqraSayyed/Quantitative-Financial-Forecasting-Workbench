@@ -93,8 +93,8 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
 
     if (showForecast && fcast.length > 0) {
       fcast.forEach(p => {
-        const lower = showBands && p.lower95 !== undefined ? p.lower95 : p.mean;
-        const upper = showBands && p.upper95 !== undefined ? p.upper95 : p.mean;
+        const lower = showBands && p.lower95 != null ? p.lower95 : p.mean;
+        const upper = showBands && p.upper95 != null ? p.upper95 : p.mean;
         if (lower < minY) minY = lower;
         if (upper > maxY) maxY = upper;
       });
@@ -155,10 +155,10 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
       const fcastCoords = fcast.map((p, i) => ({
         x: getX(originIndex + 1 + i),
         y: getY(p.mean),
-        l80: p.lower80 ? getY(p.lower80) : getY(p.mean),
-        u80: p.upper80 ? getY(p.upper80) : getY(p.mean),
-        l95: p.lower95 ? getY(p.lower95) : getY(p.mean),
-        u95: p.upper95 ? getY(p.upper95) : getY(p.mean)
+        l80: p.lower80 != null ? getY(p.lower80) : getY(p.mean),
+        u80: p.upper80 != null ? getY(p.upper80) : getY(p.mean),
+        l95: p.lower95 != null ? getY(p.lower95) : getY(p.mean),
+        u95: p.upper95 != null ? getY(p.upper95) : getY(p.mean)
       }));
 
       // Forecast mean line
@@ -413,7 +413,7 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
               }}
             />
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: '#a9bdb1', letterSpacing: '0.05em' }}>
-              CALCULATING TIMESFM FORECAST TRAJECTORY...
+              RUNNING FORECAST...
             </span>
           </div>
         )}
@@ -475,7 +475,7 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
               No Active Forecast Run
             </span>
             <span style={{ fontSize: '12px', color: '#8f9a92' }}>
-              Select an asset, choose an expert model, and click &ldquo;Run Analysis&rdquo;.
+              Select an asset, choose a forecasting method, and click &ldquo;Run Analysis&rdquo;.
             </span>
           </div>
         )}
@@ -713,7 +713,7 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
               </span>
             </div>
 
-            {hoveredInfo.lower80 !== undefined && (
+            {hoveredInfo.lower80 != null && (
               <div style={{ borderTop: '1px solid #26362e', paddingTop: '6px', fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#8f9a92' }}>
                 <div>80% Interval: [${hoveredInfo.lower80?.toFixed(2)} - ${hoveredInfo.upper80?.toFixed(2)}]</div>
                 <div>95% Interval: [${hoveredInfo.lower95?.toFixed(2)} - ${hoveredInfo.upper95?.toFixed(2)}]</div>
@@ -766,7 +766,7 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
             }}
           >
             <span style={{ width: '12px', height: '2.5px', backgroundColor: '#a31c1b', display: 'inline-block' }} />
-            <span>TimesFM Forecast Path</span>
+            <span>Forecast Path</span>
           </button>
 
           {/* Uncertainty Band Toggle */}

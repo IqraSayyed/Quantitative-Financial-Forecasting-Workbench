@@ -1,5 +1,10 @@
-from typing import List, Optional, Literal
-from pydantic import BaseModel, Field
+from typing import List, Literal, Optional
+
+from pydantic import BaseModel, Field, model_validator
+
+# Single source of truth for the maximum supported forecast horizon.
+MAX_HORIZON_DAYS = 90
+SUPPORTED_HORIZONS = [7, 14, 30, 60, 90]
 
 
 class TimeSeriesPoint(BaseModel):
@@ -22,13 +27,22 @@ class ForecastPoint(BaseModel):
 
 
 class ForecastRequest(BaseModel):
-    asset: str
+    asset: str = Field(..., min_length=1, max_length=32)
     historicalStart: str
     historicalEnd: str
-    horizonDays: int = Field(..., ge=1, le=180)
-    modelId: str
+    horizonDays: int = Field(..., ge=1, le=MAX_HORIZON_DAYS)
+    modelId: str = Field(..., min_length=1)
     includeConfidenceIntervals: Optional[bool] = True
     includeBacktestGroundTruth: Optional[bool] = False
+    # Live mode must never substitute simulated values implicitly. The deterministic
+    # test double is only reachable when the caller explicitly opts in.
+    allowSimulatedFallback: bool = False
+
+    @model_validator(mode="after")
+    def _validate_window(self) -> "ForecastRequest":
+        if self.historicalStart > self.historicalEnd:
+            raise ValueError("historicalStart must be earlier than historicalEnd")
+        return self
 
 
 class ForecastResult(BaseModel):
@@ -36,6 +50,7 @@ class ForecastResult(BaseModel):
     asset: str
     modelId: str
     modelName: str
+    methodKind: Literal["neural", "baseline", "shrinkage", "simulated"] = "baseline"
     historicalStart: str
     historicalEnd: str
     horizonDays: int
